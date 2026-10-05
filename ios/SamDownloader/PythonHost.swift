@@ -42,18 +42,24 @@ enum PythonHost {
         thread.start()
     }
 
-    /// Waits until the local server answers (first launch unpacks Python, a few seconds).
-    static func waitUntilReady(timeout: TimeInterval = 90) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        let url = baseURL.appendingPathComponent("api/accounts")
-        while Date() < deadline {
-            if let (_, response) = try? await URLSession.shared.data(from: url),
-               (response as? HTTPURLResponse)?.statusCode == 200 {
-                return true
+    /// Calls back on the main thread once the local server answers (first launch unpacks
+    /// Python, a few seconds), or with false after the timeout.
+    static func waitUntilReady(timeout: TimeInterval = 90, _ done: @escaping (Bool) -> Void) {
+        poll(url: baseURL.appendingPathComponent("api/accounts"), deadline: Date().addingTimeInterval(timeout), done)
+    }
+
+    private static func poll(url: URL, deadline: Date, _ done: @escaping (Bool) -> Void) {
+        URLSession.shared.dataTask(with: url) { _, response, _ in
+            DispatchQueue.main.async {
+                if (response as? HTTPURLResponse)?.statusCode == 200 {
+                    done(true)
+                } else if Date() >= deadline {
+                    done(false)
+                } else {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { poll(url: url, deadline: deadline, done) }
+                }
             }
-            try? await Task.sleep(nanoseconds: 300_000_000)
-        }
-        return false
+        }.resume()
     }
 }
 
@@ -70,40 +76,30 @@ private let mergeCallback: @convention(c) (UnsafePointer<CChar>?, UnsafePointer<
 
 /// Joins a video-only and an audio-only file into one MP4 without re-encoding.
 enum Merger {
-    private final class Result: @unchecked Sendable { var ok = false }
+    private struct Tracks {
+        let video: AVAssetTrack, audio: AVAssetTrack
+        let videoDuration: CMTime, audioDuration: CMTime
+        let transform: CGAffineTransform
+    }
+
+    private final class Box<T>: @unchecked Sendable { var value: T? }
 
     /// Blocking; called from Python's download thread, never the main thread.
     static func merge(video: URL, audio: URL, output: URL) -> Bool {
-        let result = Result()
-        let done = DispatchSemaphore(value: 0)
-        Task.detached {
-            result.ok = await mergeAsync(video: video, audio: audio, output: output)
-            done.signal()
+        guard let tracks = loadTracks(video: AVURLAsset(url: video), audio: AVURLAsset(url: audio)) else {
+            NSLog("SamDownloader merge: missing video or audio track")
+            return false
         }
-        done.wait()
-        return result.ok
-    }
-
-    private static func mergeAsync(video: URL, audio: URL, output: URL) async -> Bool {
         do {
-            let videoAsset = AVURLAsset(url: video)
-            let audioAsset = AVURLAsset(url: audio)
-            guard let videoTrack = try await videoAsset.loadTracks(withMediaType: .video).first,
-                  let audioTrack = try await audioAsset.loadTracks(withMediaType: .audio).first else {
-                NSLog("SamDownloader merge: missing video or audio track")
-                return false
-            }
-            let videoDuration = try await videoAsset.load(.duration)
-            let audioDuration = try await audioAsset.load(.duration)
-
             let composition = AVMutableComposition()
             guard let v = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
                   let a = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else {
                 return false
             }
-            try v.insertTimeRange(CMTimeRange(start: .zero, duration: videoDuration), of: videoTrack, at: .zero)
-            v.preferredTransform = try await videoTrack.load(.preferredTransform)
-            try a.insertTimeRange(CMTimeRange(start: .zero, duration: min(videoDuration, audioDuration)), of: audioTrack, at: .zero)
+            try v.insertTimeRange(CMTimeRange(start: .zero, duration: tracks.videoDuration), of: tracks.video, at: .zero)
+            v.preferredTransform = tracks.transform
+            try a.insertTimeRange(CMTimeRange(start: .zero, duration: min(tracks.videoDuration, tracks.audioDuration)),
+                                  of: tracks.audio, at: .zero)
 
             try? FileManager.default.removeItem(at: output)
             guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
@@ -112,9 +108,9 @@ enum Merger {
             export.outputURL = output
             export.outputFileType = .mp4
             export.shouldOptimizeForNetworkUse = true
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                export.exportAsynchronously { continuation.resume() }
-            }
+            let done = DispatchSemaphore(value: 0)
+            export.exportAsynchronously { done.signal() }
+            done.wait()
             if export.status != .completed {
                 NSLog("SamDownloader merge failed: \(String(describing: export.error))")
             }
@@ -123,5 +119,38 @@ enum Merger {
             NSLog("SamDownloader merge error: \(error)")
             return false
         }
+    }
+
+    private static func loadTracks(video: AVURLAsset, audio: AVURLAsset) -> Tracks? {
+        if #available(iOS 15, *) {
+            let result = Box<Tracks>()
+            let done = DispatchSemaphore(value: 0)
+            Task.detached {
+                result.value = try? await loadTracksAsync(video: video, audio: audio)
+                done.signal()
+            }
+            done.wait()
+            return result.value
+        }
+        // iOS 13-14: the older loading API.
+        let keys = ["tracks", "duration"]
+        for asset in [video, audio] {
+            let done = DispatchSemaphore(value: 0)
+            asset.loadValuesAsynchronously(forKeys: keys) { done.signal() }
+            done.wait()
+        }
+        guard let v = video.tracks(withMediaType: .video).first,
+              let a = audio.tracks(withMediaType: .audio).first else { return nil }
+        return Tracks(video: v, audio: a, videoDuration: video.duration, audioDuration: audio.duration,
+                      transform: v.preferredTransform)
+    }
+
+    @available(iOS 15, *)
+    private static func loadTracksAsync(video: AVURLAsset, audio: AVURLAsset) async throws -> Tracks? {
+        guard let v = try await video.loadTracks(withMediaType: .video).first,
+              let a = try await audio.loadTracks(withMediaType: .audio).first else { return nil }
+        return Tracks(video: v, audio: a,
+                      videoDuration: try await video.load(.duration), audioDuration: try await audio.load(.duration),
+                      transform: try await v.load(.preferredTransform))
     }
 }

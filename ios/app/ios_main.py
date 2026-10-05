@@ -4,6 +4,7 @@ Serves the same page and API as the desktop app on 127.0.0.1; the Swift host sho
 in a WKWebView and handles iPhone-only actions (merging, Photos, sharing, pasting).
 """
 import gzip
+import hashlib
 import json
 import os
 import threading
@@ -32,6 +33,14 @@ def _add_selftest_routes():
             expected = json.load(f)["expected"]
         out = json.loads(samdl_jsc.engine().evaluate(samdl_jsc.wrap_script(script)))
         return jsonify(match=out["responses"] == expected, responses=out["responses"])
+
+    @app.app.get("/api/selftest/legacy")
+    def selftest_legacy():
+        # ES2019 copies of the current solver scripts, for iOS 13.0-14.4, must be in the app.
+        import yt_dlp_ejs.yt.solver as solver
+        return jsonify(ok=all(samdl_jsc.legacy_script(hashlib.sha3_512(code.encode()).hexdigest())
+                              for code in (solver.lib(), solver.core())),
+                       needed_here=samdl_jsc.needs_legacy_scripts())
 
     @app.app.get("/api/selftest/merge")
     def selftest_merge():

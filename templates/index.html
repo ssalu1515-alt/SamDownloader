@@ -91,6 +91,15 @@
   .help { margin-top: 24px; color: var(--muted); font-size: .85rem; line-height: 1.6; }
   .help b { color: var(--text); }
   [hidden] { display: none !important; }
+  /* iOS 13-14.4 (older iPhones) has no flex "gap" or "inset"; they arrived together, so
+     a missing "inset" means spacing with margins instead. */
+  @supports not (inset: 0) {
+    .platforms > *, .qualities > *, .acc-list > * { margin: 0 8px 8px 0; }
+    .row > * { margin: 0 10px 10px 0; }
+    .preview > * { margin: 0 16px 16px 0; }
+    .acc > :not(:last-child) { margin-right: 10px; }
+    .phone-box { top: 0; right: 0; bottom: 0; left: 0; }
+  }
 </style>
 </head>
 <body>
@@ -207,10 +216,10 @@ async function loadAccounts() {
     b.onclick = () => a.signed_in ? signOut(a.key) : signIn(a.key);
     $("accounts").appendChild(row);
   }
-  if (signInPending && accounts.find(a => a.key === signInPending)?.signed_in) {
-    const name = accounts.find(a => a.key === signInPending).name;
+  const pending = signInPending && accounts.find(a => a.key === signInPending);  // no ?. - iOS 13.0-13.3 can't parse it
+  if (pending && pending.signed_in) {
     signInPending = null;
-    setStatus(`Signed in to ${name}. Try your link again.`, "ok");
+    setStatus(`Signed in to ${pending.name}. Try your link again.`, "ok");
   }
 }
 

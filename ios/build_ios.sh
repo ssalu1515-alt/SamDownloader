@@ -29,6 +29,8 @@ python3 -m pip install -q --target app_packages --no-deps \
   yt-dlp yt-dlp-ejs certifi flask werkzeug jinja2 markupsafe itsdangerous click blinker qrcode
 find app_packages \( -name "*.so" -o -name "*.dylib" \) -delete
 rm -rf app_packages/bin
+# ES2019 copies of the YouTube solver for iOS 13.0-14.4 (needs Node.js for esbuild)
+python3 make_legacy_js.py app_packages
 
 # 4. Xcode project + build
 xcodegen generate --quiet
@@ -42,6 +44,12 @@ else
     -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath build \
     CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" CODE_SIGN_IDENTITY="-" \
     CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES build
+  # Every binary in the app must run on the oldest supported iOS (see project.yml)
+  TOO_NEW=$(find build/Build/Products/Release-iphoneos/SamDownloader.app -type f | while read -r f; do
+    xcrun vtool -show-build "$f" 2>/dev/null | awk -v f="${f#build/Build/Products/Release-iphoneos/}" \
+      '$1 == "minos" && $2 + 0 > 13 { print "  needs iOS " $2 ": " f }'
+  done)
+  if [ -n "$TOO_NEW" ]; then echo "Some files need a newer iOS than 13.0:"; echo "$TOO_NEW"; exit 1; fi
   # Ad-hoc signed only: Sideloadly (or AltStore) re-signs it with the user's Apple ID.
   rm -rf Payload && mkdir Payload
   cp -R build/Build/Products/Release-iphoneos/SamDownloader.app Payload/

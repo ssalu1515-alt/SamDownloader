@@ -16,14 +16,19 @@ Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo and 1800+ more
 | `SamDownloader-Android.apk` | Most Android phones (64-bit, 2017+) |
 | `SamDownloader-Android-older-phones.apk` | Old 32-bit Android phones |
 | `SamDownloader-Android-universal.apk` | Any Android device (bigger download) |
+| `SamDownloader-iOS.ipa` | iPhone / iPad with iOS 13 or newer (iPhone 6s / SE 1st gen and every newer model) |
 
 - **Android:** open the APK and allow "Install unknown apps" when asked.
 - **Mac:** open the .dmg and drag SamDownloader to Applications. The app isn't notarized by
   Apple, so the first time: right-click it → **Open**, or System Settings → Privacy & Security
   → **Open Anyway**.
-- **iPhone / iPad:** Apple doesn't allow downloader apps like this, so use it through your
-  computer: in the Windows or Mac app click **📱 Use on iPhone**, scan the QR code with the
-  iPhone camera (same Wi-Fi), and add it to the Home Screen. Downloads go to the Files app.
+- **iPhone / iPad:** Apple doesn't allow downloader apps like this in the App Store, so install
+  the .ipa with **Sideloadly** or **AltStore** (free Apple ID). It works on everything from iOS 13
+  (iPhone 6s, SE, 7, 8, X …) to the newest iPhones. Downloads go to the Files app
+  (On My iPhone ▸ SamDownloader) and can be saved to Photos. Older iPhones that can't update
+  past iOS 12 (iPhone 5s, 6) can still use it through your computer: in the Windows or Mac app
+  click **📱 Use on iPhone**, scan the QR code with the iPhone camera (same Wi-Fi), and add it
+  to the Home Screen.
 
 ## Signing in
 
@@ -47,6 +52,9 @@ Logins are saved only on that device (Windows: `%LOCALAPPDATA%\SamDownloader\coo
 
 **Mac:** runs on GitHub's Mac machines: Actions → *Build macOS app* → Run workflow (enter a
 release tag to attach the .dmg files). On a Mac you can also run `bash build_mac.sh`.
+
+**iPhone:** runs on GitHub's Mac machines: Actions → *Build iOS app* → Run workflow. On a Mac
+with Xcode, XcodeGen and Node.js: `bash ios/build_ios.sh device`.
 
 **Android:** in `android/`, set `JAVA_HOME` to a JDK 17 and run `gradlew.bat assembleRelease`.
 APKs appear in `android/app/build/outputs/apk/release/`.

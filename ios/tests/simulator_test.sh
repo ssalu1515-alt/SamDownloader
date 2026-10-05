@@ -37,6 +37,8 @@ curl -fsS "$BASE/api/selftest/jsc"; echo
 cp tests/fixtures/ejs_input.js.gz tests/fixtures/ejs_expected.json "$DOCS/"
 curl -fsS "$BASE/api/selftest/ejs" | tee "$OUT/ejs.json" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("ejs match:", r["match"]); sys.exit(0 if r["match"] else 1)'
 
+curl -fsS "$BASE/api/selftest/legacy" | tee "$OUT/legacy.json" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("older-iPhone solver scripts present:", r["ok"]); sys.exit(0 if r["ok"] else 1)'
+
 echo "== AVFoundation merge (H.264 video + AAC audio -> MP4)"
 FF=../bin/ffmpeg
 "$FF" -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 4 -c:v libx264 -pix_fmt yuv420p -an "$DOCS/v.mp4"

@@ -24,6 +24,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      - uses: actions/setup-node@v4  # esbuild/acorn for the older-iPhone solver scripts
+        with:
+          node-version: "22"
+
       - name: Tools
         run: |
           brew install xcodegen
@@ -35,7 +39,7 @@ jobs:
           chmod +x bin/ffmpeg bin/ffprobe
           xcodebuild -version
 
-      - name: JavaScriptCore YouTube solver gives the same answers as on desktop
+      - name: JavaScriptCore YouTube solver gives the same answers as on desktop (new and older iPhones)
         run: python ios/tests/test_jsc.py
 
       - name: Build for the iOS Simulator

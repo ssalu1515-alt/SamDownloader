@@ -1,32 +1,26 @@
 import Photos
-import SwiftUI
 import UIKit
 import WebKit
 
 /// Shows SamDownloader's page and handles the buttons that need iOS itself:
 /// paste, Save to Photos and Share. The page calls
 /// `window.webkit.messageHandlers.samdl.postMessage({action, path})`.
-struct WebView: UIViewRepresentable {
-    let url: URL
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeUIView(context: Context) -> WKWebView {
+enum WebView {
+    static func make(url: URL, background: UIColor) -> WKWebView {
+        let bridge = Bridge()
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
-        config.userContentController.add(context.coordinator, name: "samdl")
+        config.userContentController.add(bridge, name: "samdl")  // keeps the bridge alive
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 15 / 255, green: 16 / 255, blue: 32 / 255, alpha: 1)
-        webView.scrollView.backgroundColor = webView.backgroundColor
-        context.coordinator.webView = webView
+        webView.backgroundColor = background
+        webView.scrollView.backgroundColor = background
+        bridge.webView = webView
         webView.load(URLRequest(url: url))
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
-
-    final class Coordinator: NSObject, WKScriptMessageHandler {
+    final class Bridge: NSObject, WKScriptMessageHandler {
         weak var webView: WKWebView?
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -45,16 +39,25 @@ struct WebView: UIViewRepresentable {
         }
 
         private func saveToPhotos(_ file: URL) {
-            PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-                guard status == .authorized || status == .limited else {
-                    self.reply("samdlNotice", "Allow SamDownloader to add to Photos in Settings ▸ Privacy ▸ Photos.")
-                    return
+            if #available(iOS 14, *) {
+                PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+                    guard status == .authorized || status == .limited else {
+                        self.reply("samdlNotice", "Allow SamDownloader to add to Photos in Settings ▸ Privacy ▸ Photos.")
+                        return
+                    }
+                    self.addToPhotos(file)
                 }
-                PHPhotoLibrary.shared().performChanges({
-                    PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: file)
-                }) { ok, error in
-                    self.reply("samdlNotice", ok ? "Saved to Photos." : "Couldn't save to Photos: \(error?.localizedDescription ?? "unknown error")")
-                }
+            } else {
+                // iOS 13 asks for add-only access by itself when the video is added.
+                addToPhotos(file)
+            }
+        }
+
+        private func addToPhotos(_ file: URL) {
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: file)
+            }) { ok, error in
+                self.reply("samdlNotice", ok ? "Saved to Photos." : "Couldn't save to Photos: \(error?.localizedDescription ?? "unknown error")")
             }
         }
 

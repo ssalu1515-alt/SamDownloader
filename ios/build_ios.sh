@@ -40,7 +40,9 @@ if [ "$MODE" = "simulator" ]; then
 else
   xcodebuild -quiet -project SamDownloader.xcodeproj -scheme SamDownloader -configuration Release \
     -sdk iphoneos -destination "generic/platform=iOS" -derivedDataPath build \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+    CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="" CODE_SIGN_IDENTITY="-" \
+    CODE_SIGNING_REQUIRED=NO AD_HOC_CODE_SIGNING_ALLOWED=YES build
+  # Ad-hoc signed only: Sideloadly (or AltStore) re-signs it with the user's Apple ID.
   rm -rf Payload && mkdir Payload
   cp -R build/Build/Products/Release-iphoneos/SamDownloader.app Payload/
   mkdir -p ../release

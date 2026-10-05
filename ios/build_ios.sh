@@ -35,7 +35,7 @@ xcodegen generate --quiet
 if [ "$MODE" = "simulator" ]; then
   xcodebuild -quiet -project SamDownloader.xcodeproj -scheme SamDownloader -configuration Release \
     -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath build \
-    CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO build
+    ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO build
   echo "Built ios/build/Build/Products/Release-iphonesimulator/SamDownloader.app"
 else
   xcodebuild -quiet -project SamDownloader.xcodeproj -scheme SamDownloader -configuration Release \

@@ -26,6 +26,7 @@ ios/build/
 ios/Payload/
 ios/SamDownloader.xcodeproj/
 ios/SamDownloader/Info.plist
+ios/ShareExtension/Info.plist
 
 # Android / Gradle
 android/.gradle/

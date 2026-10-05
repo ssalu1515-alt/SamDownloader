@@ -311,7 +311,8 @@ def sign_out(site_key):
 # computer-only endpoints below.
 
 PHONE_PORT = 8765
-LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online_start", "online_stop"}
+LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online_start", "online_stop",
+                        "save_cookies", "storage_clear"}
 _phone_server = None
 
 
@@ -493,6 +494,8 @@ def touch_icon():
 
 @app.route("/")
 def index():
+    if IS_IOS:
+        return render_template("ios.html", sites=SITES)
     return render_template("index.html", download_dir=DOWNLOAD_DIR, phone=not is_local(), ios=IS_IOS,
                            online="Cf-Connecting-Ip" in request.headers)
 
@@ -626,6 +629,8 @@ def run_download(job_id, url, quality, save_name=None):
     parts = {}  # filename -> [downloaded, total]  (video and audio download separately)
 
     def hook(d):
+        if job.get("cancel"):
+            raise yt_dlp.utils.DownloadCancelled("Cancelled")
         if d["status"] == "downloading":
             parts[d.get("filename")] = [d.get("downloaded_bytes") or 0,
                                         d.get("total_bytes") or d.get("total_bytes_estimate") or 0]
@@ -673,8 +678,23 @@ def run_download(job_id, url, quality, save_name=None):
                 path = data["requested_downloads"][0]["filepath"]
         job.update(status="done", percent=100, filepath=path, filename=os.path.basename(path))
     except Exception as e:  # noqa: BLE001
+        if job.get("cancel"):
+            _remove_partial(parts)
+            job.update(status="cancelled", percent=0, speed="", eta="")
+            return
         msg, action = friendly_error(e, url)
         job.update(status="error", error=msg, action=action)
+
+
+def _remove_partial(parts):
+    """Deletes what a cancelled download left behind."""
+    for name in parts:
+        for path in (name, name + ".part", name + ".ytdl"):
+            if path and os.path.isfile(path):
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
 
 
 def _ios_download(job, url, opts):
@@ -733,12 +753,20 @@ def download():
     return jsonify(job_id=job_id)
 
 
+@app.post("/api/cancel/<job_id>")
+def cancel(job_id):
+    job = jobs.get(job_id)
+    if job and job.get("status") not in ("done", "error", "cancelled"):
+        job["cancel"] = True
+    return jsonify(ok=True)
+
+
 @app.get("/api/progress/<job_id>")
 def progress(job_id):
     job = jobs.get(job_id)
     if not job:
         return jsonify(error="Unknown job"), 404
-    hidden = {"expected_total"} if IS_IOS else {"filepath", "expected_total"}  # the iOS host saves by path
+    hidden = {"expected_total", "cancel"} | (set() if IS_IOS else {"filepath"})  # the iOS host saves by path
     return jsonify({k: v for k, v in job.items() if k not in hidden})
 
 
@@ -753,7 +781,7 @@ def get_file(job_id):
 @app.get("/api/accounts")
 def accounts():
     return jsonify(
-        can_sign_in=LOGIN_HANDLER is not None and is_local(),
+        can_sign_in=(LOGIN_HANDLER is not None or IS_IOS) and is_local(),
         accounts=[{"key": k, "name": s["name"], "signed_in": signed_in(k)} for k, s in SITES.items()],
     )
 
@@ -769,12 +797,44 @@ def login():
     return jsonify(ok=True)
 
 
+@app.post("/api/cookies")
+def save_cookies():
+    """iPhone app: cookies from its in-app sign-in page (see ios/SamDownloader/WebView.swift)."""
+    body = request.json or {}
+    key, cookies = body.get("site"), body.get("cookies") or []
+    if key not in SITES:
+        return jsonify(error="Unknown site"), 400
+    save_site_cookies(key, cookies)
+    return jsonify(ok=True, signed_in=signed_in(key))
+
+
 @app.post("/api/logout")
 def logout():
     key = (request.json or {}).get("site")
     if key in SITES:
         sign_out(key)
     return jsonify(ok=True)
+
+
+@app.get("/api/storage")
+def storage():
+    files = [e for e in os.scandir(DOWNLOAD_DIR) if e.is_file()]
+    return jsonify(files=len(files), bytes=sum(e.stat().st_size for e in files))
+
+
+@app.post("/api/storage/clear")
+def storage_clear():
+    if any(j.get("status") in ("starting", "downloading", "processing") for j in jobs.values()):
+        return jsonify(error="Wait for the download to finish first."), 409
+    removed = 0
+    for e in os.scandir(DOWNLOAD_DIR):
+        if e.is_file():
+            try:
+                os.remove(e.path)
+                removed += 1
+            except OSError:
+                pass
+    return jsonify(ok=True, removed=removed)
 
 
 @app.post("/api/open-folder")

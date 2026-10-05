@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>SamDownloader</title>
+<!-- The iPhone app's screens (shown by ios/SamDownloader/WebView.swift). Same design as the
+     Android app. Must run on iOS 13: no ?. or ??, no flex "gap", no "inset" or "aspect-ratio". -->
+<style>
+  :root {
+    --bg: #0f1020; --card: #1a1b33; --line: #2c2e52; --text: #f2f2ff; --muted: #a0a2c8;
+    --accent: #7c5cff; --accent2: #ff4fa3; --ok: #2ecc8f; --err: #ff5c6c; --chip-on: #2a2160;
+    --grad: linear-gradient(90deg, var(--accent), var(--accent2));
+    --tabbar: 58px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body {
+    font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    -webkit-user-select: none; user-select: none; -webkit-text-size-adjust: 100%;
+  }
+  input { -webkit-user-select: text; user-select: text; }
+  .screen { padding: 16px 16px calc(var(--tabbar) + 24px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; }
+  .screen > * + * { margin-top: 16px; }
+  h1 { margin: 4px 0 2px; font-size: 30px; font-weight: 700; }
+  h2 { margin: 4px 0 0; font-size: 24px; font-weight: 700; }
+  .grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; line-height: 1.45; }
+  .tiny { font-size: 12px; }
+  .ok { color: var(--ok); } .err { color: var(--err); }
+
+  .chips { display: flex; flex-wrap: wrap; margin: -3px; }
+  .chips > * { margin: 3px; }
+  .chip { font-size: 12px; color: var(--muted); background: var(--card); border-radius: 99px; padding: 5px 12px; }
+
+  .card { background: var(--card); border-radius: 16px; padding: 16px; }
+  .card > * + * { margin-top: 12px; }
+  .field { position: relative; }
+  .field input {
+    width: 100%; font-size: 16px; padding: 14px 42px 14px 14px; border-radius: 10px;
+    border: 1px solid var(--line); background: transparent; color: var(--text); outline: none;
+  }
+  .field input:focus { border-color: var(--accent); }
+  .field .clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: none; border: 0;
+    color: var(--muted); font-size: 18px; padding: 8px; }
+
+  .row { display: flex; }
+  .row > * { flex: 1 1 0; min-width: 0; }
+  .row > * + * { margin-left: 10px; }
+  button { font: inherit; cursor: pointer; }
+  .btn { min-height: 44px; border-radius: 10px; padding: 10px 16px; font-weight: 600; font-size: 15px; color: #fff; border: 0; background: var(--grad); }
+  .btn.outline { background: transparent; border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+  .btn:disabled { background: var(--line); color: var(--muted); }
+  .btn.full { width: 100%; display: block; }
+  .btn.sm { min-height: 36px; padding: 6px 14px; font-size: 14px; }
+
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--accent2); border-radius: 4px; transition: width .3s; }
+  .bar.indeterminate > div { width: 35%; background: var(--accent); animation: slide 1.1s infinite ease-in-out; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+  .thumb { position: relative; width: 100%; padding-top: 56.25%; border-radius: 12px; overflow: hidden; background: #000; }
+  .thumb img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+  .title { font-weight: 600; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+  .note { font-size: 13px; line-height: 1.4; background: var(--chip-on); border-radius: 8px; padding: 10px; }
+
+  .switch { display: inline-flex; background: var(--bg); border-radius: 10px; padding: 3px; }
+  .switch button { border: 0; background: transparent; color: var(--muted); font-weight: 600; font-size: 14px;
+    padding: 9px 16px; border-radius: 8px; }
+  .switch button + button { margin-left: 3px; }
+  .switch button.on { background: var(--grad); color: #fff; }
+  .qualities { display: flex; flex-wrap: wrap; margin: -4px; }
+  .q { margin: 4px; border: 1px solid var(--line); background: transparent; color: var(--text); border-radius: 8px;
+    padding: 7px 12px; text-align: left; font-size: 14px; font-weight: 500; }
+  .q.on { background: var(--chip-on); border-color: var(--chip-on); }
+  .q small { display: block; color: var(--muted); font-size: 11px; font-weight: 400; margin-top: 2px; }
+  .hd { font-size: 9px; font-weight: 700; color: #fff; background: var(--grad); border-radius: 3px; padding: 1px 4px; margin-left: 5px; vertical-align: 1px; }
+
+  .credit { text-align: center; font-size: 13px; color: var(--muted); padding: 8px 0; }
+  .credit b { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  .acc { display: flex; align-items: center; }
+  .acc .who { flex: 1 1 auto; min-width: 0; }
+  .acc .who b { display: block; font-weight: 600; }
+
+  .group { background: var(--card); border-radius: 16px; overflow: hidden; }
+  .group-title { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 22px 4px 8px; }
+  .item { display: flex; align-items: center; padding: 13px 16px; min-height: 52px; }
+  .item + .item { border-top: 1px solid var(--line); }
+  .item .label { flex: 1 1 auto; min-width: 0; }
+  .item .label small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.35; }
+  .item select { font: inherit; font-size: 15px; color: var(--accent); background: transparent; border: 0; text-align: right; -webkit-appearance: none; appearance: none; padding: 4px 0; }
+  button.item { width: 100%; border: 0; border-top: 1px solid var(--line); background: none; font: inherit; text-align: left; }
+  .item.link { color: var(--accent); }
+  .item.danger { color: var(--err); }
+  .toggle { position: relative; width: 51px; height: 31px; flex: 0 0 auto; }
+  .toggle input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; z-index: 1; }
+  .toggle span { position: absolute; top: 0; left: 0; right: 0; bottom: 0; border-radius: 99px; background: var(--line); transition: background .2s; }
+  .toggle span::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; transition: transform .2s; }
+  .toggle input:checked + span { background: var(--accent); }
+  .toggle input:checked + span::after { transform: translateX(20px); }
+
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: var(--card);
+    border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 5; }
+  .tabbar button { flex: 1 1 0; height: var(--tabbar); border: 0; background: none; color: var(--muted);
+    font-size: 11px; font-weight: 500; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .tabbar svg { width: 24px; height: 24px; margin-bottom: 3px; fill: currentColor; }
+  .tabbar button.on { color: #fff; }
+  .tabbar button.on svg { fill: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- ============================================================ Download -->
+<section class="screen" id="tab-download">
+  <div>
+    <h1 class="grad-text">SamDownloader</h1>
+    <div class="muted">Paste a video link and download in HD.</div>
+  </div>
+  <div class="chips">
+    <span class="chip">YouTube</span><span class="chip">Instagram</span><span class="chip">Facebook</span><span class="chip">TikTok</span><span class="chip">Snapchat</span><span class="chip">LinkedIn</span><span class="chip">X</span><span class="chip">Pinterest</span><span class="chip">Reddit</span><span class="chip">Vimeo</span><span class="chip">+1800 more</span>
+  </div>
+
+  <div class="card">
+    <div class="field">
+      <input id="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste video link here...">
+      <button class="clear" id="clearBtn" aria-label="Clear" hidden>✕</button>
+    </div>
+    <div class="row">
+      <button class="btn outline" id="pasteBtn">Paste</button>
+      <button class="btn" id="getBtn">Get Video</button>
+    </div>
+    <div id="looking" hidden>
+      <div class="bar indeterminate"><div></div></div>
+      <div class="muted small" style="margin-top:8px">Looking up video...</div>
+    </div>
+    <div class="err small" id="lookupError" hidden></div>
+
+    <div id="video" hidden>
+      <div class="thumb" id="thumbBox"><img id="thumb" alt=""></div>
+      <div class="title" id="vTitle" style="margin-top:10px"></div>
+      <div class="muted small" id="vMeta" style="margin-top:6px"></div>
+      <div class="note" id="vNote" style="margin-top:10px" hidden></div>
+      <div style="margin-top:12px"><div class="switch" id="kinds">
+        <button data-kind="mp4" class="on">MP4 Video</button><button data-kind="mp3">Audio</button>
+      </div></div>
+      <div class="muted tiny" id="qLabel" style="margin:10px 0 6px">Quality</div>
+      <div class="qualities" id="qualities"></div>
+
+      <div id="dlIdle" style="margin-top:14px">
+        <div class="err small" id="dlError" style="margin-bottom:10px" hidden></div>
+        <button class="btn full" id="dlBtn">Download</button>
+        <button class="btn outline full" id="fixBtn" style="margin-top:10px" hidden></button>
+      </div>
+      <div id="dlRunning" style="margin-top:14px" hidden>
+        <div class="bar"><div id="barFill"></div></div>
+        <div class="muted small" id="dlText" style="margin:8px 0 10px">Starting...</div>
+        <button class="btn outline full" id="cancelBtn">Cancel</button>
+      </div>
+      <div id="dlDone" style="margin-top:14px" hidden>
+        <div class="ok small" id="doneText">Done! Saved to Files → SamDownloader</div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn" id="openBtn">Open</button>
+          <button class="btn outline" id="shareBtn">Share</button>
+        </div>
+        <button class="btn outline full" id="photosBtn" style="margin-top:10px">Save to Photos</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="muted small">
+    Tip: in YouTube, Instagram, TikTok, Facebook or Safari tap Share → <b>SamDownloader</b> to download straight away.<br><br>
+    Private or login-only videos? Log in once in the Accounts tab.<br><br>
+    Downloads are saved in the <b>Files</b> app → On My iPhone → <b>SamDownloader</b>. Tap <b>Save to Photos</b> to put a video in your Photos.
+  </div>
+  <div class="credit">Developed by <b>MR SALLU</b></div>
+</section>
+
+<!-- ============================================================ Accounts -->
+<section class="screen" id="tab-accounts" hidden>
+  <h2>Accounts</h2>
+  <div class="muted small">Public videos download without logging in. Log in only if a video is private, a story,
+    or the site asks for login (like YouTube's "confirm you're not a bot"). Your login stays on this iPhone and is only used to download.</div>
+  <div id="accountList"></div>
+  <div class="ok small" id="accountMsg" hidden></div>
+</section>
+
+<!-- ============================================================ Settings -->
+<section class="screen" id="tab-settings" hidden>
+  <h2>Settings</h2>
+
+  <div class="group-title">Downloads</div>
+  <div class="group">
+    <label class="item"><span class="label">Default quality</span>
+      <select id="setQuality">
+        <option value="best">Best available</option><option value="2160">4K (2160p)</option><option value="1440">1440p</option>
+        <option value="1080">1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option>
+      </select></label>
+    <label class="item"><span class="label">Download as</span>
+      <select id="setKind"><option value="mp4">Video (MP4)</option><option value="mp3">Audio only</option></select></label>
+    <label class="item"><span class="label">Save videos to Photos automatically<small>Also keeps a copy in the Files app.</small></span>
+      <span class="toggle"><input type="checkbox" id="setAutoPhotos"><span></span></span></label>
+  </div>
+
+  <div class="group-title">While downloading</div>
+  <div class="group">
+    <label class="item"><span class="label">Keep the screen on<small>iPhone pauses apps that are in the background, so long downloads finish faster with SamDownloader open.</small></span>
+      <span class="toggle"><input type="checkbox" id="setAwake"><span></span></span></label>
+    <label class="item"><span class="label">Notify me when a download finishes<small>If you leave the app while it's downloading.</small></span>
+      <span class="toggle"><input type="checkbox" id="setNotify"><span></span></span></label>
+  </div>
+
+  <div class="group-title">Storage</div>
+  <div class="group">
+    <div class="item"><span class="label">Downloaded files</span><span class="muted" id="storageText">…</span></div>
+    <button class="item link" id="filesBtn">Show in the Files app</button>
+    <button class="item danger" id="clearFilesBtn">Delete downloaded files</button>
+  </div>
+
+  <div class="group-title">About</div>
+  <div class="group">
+    <div class="item"><span class="label">Version</span><span class="muted" id="appVersion">1.0</span></div>
+    <div class="item"><span class="label">Works with<small>YouTube, Instagram, Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo and 1800+ more sites (powered by yt-dlp).</small></span></div>
+    <div class="item"><span class="label">Not possible on iPhone<small>Copy-protected films and music (Netflix, Disney+, Spotify) and WhatsApp statuses, which iPhone apps can't read.</small></span></div>
+  </div>
+  <div class="credit">Developed by <b>MR SALLU</b></div>
+</section>
+
+<nav class="tabbar">
+  <button data-tab="download" class="on"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18l-1.4 1.4L11 3.8V15h2V3.8l.4-.4L12 2zm7 9h-4l-3 3-3-3H5l7 7 7-7z" transform="translate(0 -1)"/></svg>Download</button>
+  <button data-tab="accounts"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 3a3 3 0 110 6 3 3 0 010-6zm0 14.2a7.2 7.2 0 01-6-3.2c.03-2 4-3.1 6-3.1s5.97 1.1 6 3.1a7.2 7.2 0 01-6 3.2z"/></svg>Accounts</button>
+  <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 000-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 00-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 00-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 000 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z" transform="translate(-1 0)"/></svg>Settings</button>
+</nav>
+
+<script>
+var $ = function (id) { return document.getElementById(id); };
+var SITES = {{ sites | tojson }};
+
+// ------------------------------------------------------------ bridge to the iPhone app
+function native(msg) {
+  try { window.webkit.messageHandlers.samdl.postMessage(msg); } catch (e) { console.log("native", msg); }
+}
+function api(path, body) {
+  var opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  return fetch(path, opts).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (d) { d._ok = r.ok; return d; });
+  });
+}
+
+// ------------------------------------------------------------ settings (kept on this iPhone)
+var DEFAULTS = { quality: "1080", kind: "mp4", autoPhotos: false, awake: true, notify: true };
+var settings = (function () {
+  var s = {};
+  try { s = JSON.parse(localStorage.getItem("samdl-settings") || "{}"); } catch (e) { s = {}; }
+  for (var k in DEFAULTS) if (!(k in s)) s[k] = DEFAULTS[k];
+  return s;
+})();
+function saveSettings() {
+  try { localStorage.setItem("samdl-settings", JSON.stringify(settings)); } catch (e) {}
+  native({ action: "settings", values: settings });
+}
+
+// ------------------------------------------------------------ tabs
+function showTab(name) {
+  ["download", "accounts", "settings"].forEach(function (t) { $("tab-" + t).hidden = t !== name; });
+  Array.prototype.forEach.call(document.querySelectorAll(".tabbar button"), function (b) {
+    b.classList.toggle("on", b.getAttribute("data-tab") === name);
+  });
+  window.scrollTo(0, 0);
+  if (name === "accounts") loadAccounts();
+  if (name === "settings") loadStorage();
+}
+Array.prototype.forEach.call(document.querySelectorAll(".tabbar button"), function (b) {
+  b.onclick = function () { showTab(b.getAttribute("data-tab")); };
+});
+window.samdlTab = showTab;
+
+// ------------------------------------------------------------ download tab
+var details = null, quality = null, kind = "mp4", job = null, saved = null, poll = null;
+
+function fmtTime(s) {
+  if (!s) return "";
+  s = Math.round(s); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0");
+}
+function fmtSize(b) {
+  if (!b) return "";
+  return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
+}
+function extractUrl(text) {
+  var m = /https?:\/\/\S+/.exec(text || "");
+  return m ? m[0].replace(/[.,)]+$/, "") : null;
+}
+function setLookupError(text) { $("lookupError").textContent = text || ""; $("lookupError").hidden = !text; }
+
+function resetResult() {
+  $("dlIdle").hidden = false; $("dlRunning").hidden = true; $("dlDone").hidden = true;
+  $("dlError").hidden = true; $("fixBtn").hidden = true; saved = null;
+}
+
+function fetchInfo() {
+  var link = extractUrl($("url").value);
+  if (!link) { setLookupError("Please paste a video link first."); return; }
+  if (job) return;
+  $("url").value = link; $("clearBtn").hidden = false;
+  details = null; $("video").hidden = true; setLookupError(""); $("looking").hidden = false; $("getBtn").disabled = true;
+  api("/api/info", { url: link }).then(function (d) {
+    if (!d._ok) {
+      setLookupError(d.error || "Couldn't read this link.");
+      if (d.action && d.action.indexOf("login:") === 0) offerLogin(d.action.slice(6), $("lookupError"));
+      return;
+    }
+    details = d; showVideo(d);
+  }).catch(function () { setLookupError("SamDownloader's engine isn't answering. Close the app and open it again."); })
+    .then(function () { $("looking").hidden = true; $("getBtn").disabled = false; });
+}
+
+function showVideo(d) {
+  $("thumbBox").hidden = !d.thumbnail;
+  if (d.thumbnail) $("thumb").src = d.thumbnail;
+  $("vTitle").textContent = d.title;
+  $("vMeta").textContent = [d.site, d.uploader, fmtTime(d.duration), d.max_height ? "up to " + d.max_height + "p" : ""]
+    .filter(Boolean).join(" • ");
+  $("vNote").textContent = d.note || ""; $("vNote").hidden = !d.note;
+  var hasVideo = d.options.some(function (o) { return o.kind === "mp4"; });
+  kind = d.default === "mp3" || !hasVideo ? "mp3" : settings.kind;
+  quality = pickQuality(kind);
+  resetResult(); renderQualities(); $("video").hidden = false;
+}
+
+// The setting's quality, or the nearest lower one this video has, or the engine's default.
+function pickQuality(k) {
+  var opts = details.options.filter(function (o) { return o.kind === k; });
+  if (!opts.length) return null;
+  if (k === "mp3") return opts[0].key;
+  if (settings.quality === "best") return opts[0].key;
+  var want = +settings.quality, best = null;
+  opts.forEach(function (o) {
+    var h = parseInt(o.label, 10);
+    if (h && h <= want && (!best || h > parseInt(best.label, 10))) best = o;
+  });
+  return (best || opts[opts.length - 1]).key;
+}
+
+function renderQualities() {
+  Array.prototype.forEach.call($("kinds").children, function (b) { b.classList.toggle("on", b.getAttribute("data-kind") === kind); });
+  $("qLabel").textContent = kind === "mp3" ? "Audio" : "Quality";
+  var box = $("qualities"); box.innerHTML = "";
+  details.options.filter(function (o) { return o.kind === kind; }).forEach(function (o) {
+    var b = document.createElement("button"); b.className = "q" + (o.key === quality ? " on" : "");
+    var name = document.createElement("span"); name.textContent = o.label; b.appendChild(name);
+    if (o.hd) { var hd = document.createElement("span"); hd.className = "hd"; hd.textContent = "HD"; b.appendChild(hd); }
+    if (o.size) { var sz = document.createElement("small"); sz.textContent = "~" + fmtSize(o.size); b.appendChild(sz); }
+    b.onclick = function () { if (job) return; quality = o.key; resetResult(); renderQualities(); };
+    box.appendChild(b);
+  });
+}
+Array.prototype.forEach.call($("kinds").children, function (b) {
+  b.onclick = function () {
+    var k = b.getAttribute("data-kind");
+    if (job || k === kind || !details.options.some(function (o) { return o.kind === k; })) return;
+    kind = k; quality = pickQuality(k); resetResult(); renderQualities();
+  };
+});
+
+function startDownload() {
+  if (!details || !quality || job) return;
+  resetResult(); $("dlIdle").hidden = true; $("dlRunning").hidden = false;
+  $("barFill").style.width = "0%"; $("dlText").textContent = "Starting...";
+  api("/api/download", { url: details.download_url, quality: quality, save_name: details.save_name }).then(function (d) {
+    if (!d._ok) return finish({ status: "error", error: d.error });
+    job = d.job_id;
+    native({ action: "job", id: job, title: details.title });
+    poll = setInterval(checkProgress, 700);
+  }).catch(function () { finish({ status: "error", error: "SamDownloader's engine isn't answering." }); });
+}
+
+function checkProgress() {
+  api("/api/progress/" + job).then(function (p) {
+    if (p.status === "downloading") {
+      $("barFill").style.width = (p.percent || 0) + "%";
+      $("dlText").textContent = "Downloading " + Math.floor(p.percent || 0) + "%" + (p.eta ? " • " + p.eta + " left" : "") + (p.speed ? " • " + p.speed : "");
+    } else if (p.status === "processing") {
+      $("barFill").style.width = "100%";
+      $("dlText").textContent = kind === "mp3" ? "Finishing audio file..." : "Finishing MP4 file...";
+    } else if (p.status === "done" || p.status === "error" || p.status === "cancelled") {
+      finish(p);
+    }
+  });
+}
+
+function finish(p) {
+  clearInterval(poll); poll = null;
+  var wasJob = job; job = null;
+  if (wasJob) native({ action: "job", id: null });
+  $("dlRunning").hidden = true;
+  if (p.status === "done") {
+    saved = p.filepath;
+    $("dlDone").hidden = false;
+    $("photosBtn").hidden = kind === "mp3";
+    $("doneText").textContent = "Done! Saved to Files → SamDownloader";
+    if (settings.autoPhotos && kind !== "mp3") native({ action: "save", path: saved });
+  } else {
+    $("dlIdle").hidden = false;
+    if (p.status === "error") {
+      $("dlError").textContent = p.error || "Download failed."; $("dlError").hidden = false;
+      if (p.action && p.action.indexOf("login:") === 0) offerLogin(p.action.slice(6));
+    }
+  }
+}
+
+function offerLogin(site) {
+  if (!SITES[site]) return;
+  $("fixBtn").textContent = "Log in to " + SITES[site].name;
+  $("fixBtn").onclick = function () { signIn(site); };
+  if ($("video").hidden) {  // lookup failed: show the button under the error
+    $("lookupError").appendChild(document.createElement("br"));
+    var b = document.createElement("button"); b.className = "btn sm"; b.style.marginTop = "8px";
+    b.textContent = "Log in to " + SITES[site].name; b.onclick = function () { signIn(site); };
+    $("lookupError").appendChild(b);
+  } else {
+    $("fixBtn").hidden = false;
+  }
+}
+
+$("getBtn").onclick = fetchInfo;
+$("dlBtn").onclick = startDownload;
+$("cancelBtn").onclick = function () {
+  if (!job) return;
+  $("dlText").textContent = "Cancelling...";
+  api("/api/cancel/" + job, {});
+};
+$("pasteBtn").onclick = function () { native({ action: "paste" }); };
+$("clearBtn").onclick = function () {
+  if (job) return;
+  $("url").value = ""; $("clearBtn").hidden = true; $("video").hidden = true; details = null; setLookupError("");
+};
+$("url").addEventListener("input", function () { $("clearBtn").hidden = !$("url").value; });
+$("url").addEventListener("keydown", function (e) { if (e.key === "Enter") { $("url").blur(); fetchInfo(); } });
+$("openBtn").onclick = function () { if (saved) native({ action: "open", path: saved }); };
+$("shareBtn").onclick = function () { if (saved) native({ action: "share", path: saved }); };
+$("photosBtn").onclick = function () { if (saved) native({ action: "save", path: saved }); };
+
+// Replies from the iPhone app
+window.samdlPasted = function (text) {
+  var link = extractUrl(text);
+  if (!link) { setLookupError("Clipboard is empty - copy a video link first."); return; }
+  $("url").value = link; fetchInfo();
+};
+window.samdlNotice = function (text) {
+  var ok = /^Saved/.test(text);
+  if (!$("dlDone").hidden) { $("doneText").textContent = text; $("doneText").className = ok ? "ok small" : "err small"; }
+  else setLookupError(ok ? "" : text);
+};
+// Links shared to SamDownloader (Share → SamDownloader) or opened as samdownloader://download?url=…
+window.samdlOpenLink = function (link) {
+  showTab("download");
+  if (job) return;
+  $("url").value = link; fetchInfo();
+};
+
+// ------------------------------------------------------------ accounts tab
+var pendingLogin = null;
+
+function loadAccounts() {
+  api("/api/accounts").then(function (d) {
+    var list = $("accountList"); list.innerHTML = "";
+    (d.accounts || []).forEach(function (a) {
+      var card = document.createElement("div"); card.className = "card acc"; card.style.marginBottom = "12px";
+      var who = document.createElement("div"); who.className = "who";
+      var name = document.createElement("b"); name.textContent = a.name;
+      var st = document.createElement("span"); st.className = "small " + (a.signed_in ? "ok" : "muted");
+      st.textContent = a.signed_in ? "Logged in" : "Not logged in";
+      who.appendChild(name); who.appendChild(st);
+      var b = document.createElement("button"); b.className = "btn sm" + (a.signed_in ? " outline" : "");
+      b.textContent = a.signed_in ? "Log out" : "Log in";
+      b.onclick = function () { a.signed_in ? signOut(a.key) : signIn(a.key); };
+      card.appendChild(who); card.appendChild(b); list.appendChild(card);
+    });
+  });
+}
+function signIn(key) {
+  var s = SITES[key]; pendingLogin = key;
+  native({ action: "login", site: key, name: s.name, url: s.login, domain: s.domain, session: s.session });
+}
+function signOut(key) {
+  native({ action: "logout", site: key, domain: SITES[key].domain });
+  api("/api/logout", { site: key }).then(loadAccounts);
+}
+window.samdlSignedIn = function (key) {
+  pendingLogin = null;
+  $("accountMsg").textContent = "Logged in to " + SITES[key].name + ". Try your link again."; $("accountMsg").hidden = false;
+  setTimeout(function () { $("accountMsg").hidden = true; }, 5000);
+  loadAccounts();
+  if (details && !$("video").hidden) resetResult();
+};
+
+// ------------------------------------------------------------ settings tab
+function bindSetting(id, key, isCheck) {
+  var el = $(id);
+  if (isCheck) el.checked = !!settings[key]; else el.value = settings[key];
+  el.onchange = function () {
+    settings[key] = isCheck ? el.checked : el.value; saveSettings();
+    if (key === "notify" && el.checked) native({ action: "notifyPermission" });
+    if (details && (key === "quality" || key === "kind") && !job) showVideo(details);
+  };
+}
+bindSetting("setQuality", "quality"); bindSetting("setKind", "kind");
+bindSetting("setAutoPhotos", "autoPhotos", true); bindSetting("setAwake", "awake", true); bindSetting("setNotify", "notify", true);
+
+function loadStorage() {
+  api("/api/storage").then(function (d) {
+    $("storageText").textContent = d.files ? d.files + (d.files === 1 ? " file • " : " files • ") + fmtSize(d.bytes) : "None";
+  });
+}
+$("filesBtn").onclick = function () { native({ action: "openFiles" }); };
+$("clearFilesBtn").onclick = function () {
+  if (!confirm("Delete all downloaded files from SamDownloader? Videos you saved to Photos stay in Photos.")) return;
+  api("/api/storage/clear", {}).then(function (d) {
+    if (!d._ok) alert(d.error || "Couldn't delete the files.");
+    loadStorage();
+  });
+};
+window.samdlVersion = function (v) { $("appVersion").textContent = v; };
+
+saveSettings();  // tell the app the current settings
+native({ action: "ready" });
+var start = new URLSearchParams(location.search);
+if (start.get("tab")) showTab(start.get("tab"));
+if (start.get("url")) window.samdlOpenLink(start.get("url"));
+</script>
+</body>
+</html>

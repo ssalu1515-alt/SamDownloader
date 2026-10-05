@@ -66,5 +66,14 @@ echo "== YouTube (informational - datacenter IPs often get YouTube's bot check)"
 curl -sS -H 'Content-Type: application/json' -d '{"url":"https://www.youtube.com/watch?v=jNQXAC9IVRw"}' "$BASE/api/info" | head -c 400; echo
 download "https://www.youtube.com/watch?v=jNQXAC9IVRw" best || echo "(YouTube download not available from this runner)"
 
+echo "== Share extension is inside the app"
+ls -d "$APP/PlugIns/ShareExtension.appex"
+
+echo "== samdownloader:// links (what Share → SamDownloader opens) and the new screens"
+xcrun simctl openurl "$DEVICE" "samdownloader://tab/settings"; sleep 3
+xcrun simctl io "$DEVICE" screenshot "$OUT/settings.png"
+xcrun simctl openurl "$DEVICE" "samdownloader://tab/accounts"; sleep 3
+xcrun simctl io "$DEVICE" screenshot "$OUT/accounts.png"
+xcrun simctl openurl "$DEVICE" "samdownloader://download?url=https%3A%2F%2Fwww.w3schools.com%2Fhtml%2Fmov_bbb.mp4"; sleep 10
 xcrun simctl io "$DEVICE" screenshot "$OUT/screenshot.png"
 echo "iOS simulator test passed"

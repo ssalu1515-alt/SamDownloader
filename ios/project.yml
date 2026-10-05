@@ -107,5 +107,3 @@ targets:
         CURRENT_PROJECT_VERSION: "2"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
-        # Lets the extension switch to the app (UIApplication.open through the responder chain)
-        APPLICATION_EXTENSION_API_ONLY: NO

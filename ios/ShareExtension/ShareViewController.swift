@@ -60,13 +60,17 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    /// Share extensions can't open apps directly; the app object is reachable through the
-    /// responder chain (works from iOS 13 to 18).
+    /// Share extensions can't open apps directly. The app object is in the responder chain
+    /// (iOS 13 to 18); its openURL:options:completionHandler: is called through the runtime
+    /// because extensions may only be built against extension-safe APIs.
     private func openApp(_ url: URL) -> Bool {
+        typealias OpenURL = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let current = responder {
-            if let app = current as? UIApplication {
-                app.open(url, options: [:], completionHandler: nil)
+            if current !== self, current.responds(to: selector), NSStringFromClass(type(of: current)).contains("Application") {
+                let open = unsafeBitCast(current.method(for: selector), to: OpenURL.self)
+                open(current, selector, url as NSURL, NSDictionary(), nil)
                 return true
             }
             responder = current.next

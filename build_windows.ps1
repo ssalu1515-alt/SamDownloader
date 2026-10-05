@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-# bin\ holds ffmpeg + QuickJS. It isn't in git (ffmpeg's DLLs are over GitHub's
+# bin\ holds ffmpeg + QuickJS + cloudflared. It isn't in git (ffmpeg's DLLs are over GitHub's
 # 100 MB limit), so fetch them on first build.
 if (-not (Test-Path bin\ffmpeg.exe) -or -not (Test-Path bin\qjs.exe)) {
     New-Item -ItemType Directory -Force bin | Out-Null
@@ -17,6 +17,11 @@ if (-not (Test-Path bin\ffmpeg.exe) -or -not (Test-Path bin\qjs.exe)) {
     Write-Host "Downloading QuickJS..."
     Invoke-WebRequest "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-windows-x86_64.exe" -OutFile bin\qjs.exe -UseBasicParsing
 }
+# Cloudflare's connector for the "iPhone link (anywhere)" button
+if (-not (Test-Path bin\cloudflared.exe)) {
+    Write-Host "Downloading cloudflared..."
+    Invoke-WebRequest "https://github.com/cloudflare/cloudflared/releases/download/2026.9.3/cloudflared-windows-amd64.exe" -OutFile bin\cloudflared.exe -UseBasicParsing
+}
 
 python -m pip install -q -U -r requirements.txt pywebview pyinstaller
 python -m PyInstaller --noconfirm --clean --windowed --name SamDownloader --icon assets\icon.ico `
@@ -25,7 +30,7 @@ python -m PyInstaller --noconfirm --clean --windowed --name SamDownloader --icon
   --distpath dist --workpath build desktop.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
-# ffmpeg + QuickJS are copied as-is (PyInstaller would duplicate the ffmpeg DLLs).
+# ffmpeg, QuickJS and cloudflared are copied as-is (PyInstaller would duplicate the ffmpeg DLLs).
 Copy-Item -Recurse -Force bin dist\SamDownloader\_internal\bin
 
 $iscc = @("7", "6") | ForEach-Object {

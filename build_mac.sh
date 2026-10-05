@@ -19,6 +19,12 @@ if [ ! -x bin/ffmpeg ] || [ ! -x bin/qjs ]; then
   curl -fsSL "https://github.com/quickjs-ng/quickjs/releases/download/v0.17.0/qjs-darwin-${ARCH}" -o bin/qjs
   chmod +x bin/ffmpeg bin/ffprobe bin/qjs
 fi
+# Cloudflare's connector for the "iPhone link (anywhere)" button
+if [ ! -x bin/cloudflared ]; then
+  curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/2026.9.3/cloudflared-darwin-$([ "$ARCH" = "arm64" ] && echo arm64 || echo amd64).tgz" \
+    | tar -xz -C bin cloudflared
+  chmod +x bin/cloudflared
+fi
 
 python3 -m PyInstaller --noconfirm --clean --windowed --name SamDownloader --icon assets/icon.icns \
   --osx-bundle-identifier com.samdownloader.app \

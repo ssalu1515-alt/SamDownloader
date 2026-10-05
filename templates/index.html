@@ -156,10 +156,15 @@
     After a download, tap <b>Save to iPhone</b>, then open it from the <b>Files</b> app → Downloads
     (tap Share → <b>Save Video</b> to put it in Photos).<br>
     Tip: tap Share → <b>Add to Home Screen</b> to use SamDownloader like an app.
+    {% if online %}
+    Works on Wi-Fi or mobile data while SamDownloader is open on the computer.
+    {% else %}
     Your phone must be on the same Wi-Fi as the computer, with SamDownloader open on it.
+    {% endif %}
   {% else %}
     <b>Saved to:</b> {{ download_dir }} &nbsp; <button class="ghost small" id="folderBtn">Open folder</button>
-    <button class="ghost small" id="phoneBtn">📱 Use on iPhone</button><br>
+    <button class="ghost small" id="phoneBtn">📱 Use on iPhone</button>
+    <button class="ghost small" id="onlineBtn">🌐 iPhone link (anywhere)</button><br>
     <b>WhatsApp statuses</b> have no web link. On Android, open
     <code>Internal storage/Android/media/com.whatsapp/WhatsApp/Media/.Statuses</code> after viewing a status, or share it to your PC.
   {% endif %}
@@ -168,15 +173,17 @@
   <div id="phoneBox" class="phone-box" hidden>
     <div class="phone-card">
       <button class="ghost close" id="phoneClose" aria-label="Close">✕</button>
-      <h3>Use SamDownloader on your iPhone</h3>
+      <h3 id="phoneTitle">Use SamDownloader on your iPhone</h3>
       <div id="phoneQr" class="qr"></div>
       <ol>
-        <li>Connect your iPhone to the <b>same Wi-Fi</b> as this computer.</li>
+        <li id="phoneStep1">Connect your iPhone to the <b>same Wi-Fi</b> as this computer.</li>
         <li>Open the <b>Camera</b> and point it at the code, then tap the link.</li>
         <li>In Safari tap Share → <b>Add to Home Screen</b> to keep it like an app.</li>
       </ol>
-      <p class="label">Or type this into Safari: <code id="phoneUrl"></code></p>
-      <p class="label">Keep SamDownloader open on this computer while you use it. If Windows asks about the firewall, click <b>Allow</b>.</p>
+      <p class="label"><span id="phoneUrlLabel">Or type this into Safari:</span> <code id="phoneUrl"></code>
+        <button class="ghost small" id="copyLink">Copy link</button></p>
+      <p class="label" id="phoneNote">Keep SamDownloader open on this computer while you use it. If Windows asks about the firewall, click <b>Allow</b>.</p>
+      <button class="ghost small" id="onlineStop" hidden>Stop the online link</button>
     </div>
   </div>
   <p class="credit">Developed by <span>MR SALLU</span></p>
@@ -267,13 +274,48 @@ const PHONE = {{ "true" if phone else "false" }};  // page opened from a phone o
 
 if (!PHONE && !IOS) {
   $("folderBtn").onclick = () => fetch("/api/open-folder", { method: "POST" });
+  const showLink = (d, online) => {
+    $("phoneQr").innerHTML = d.qr;
+    $("phoneUrl").textContent = d.url;
+    $("phoneTitle").textContent = online ? "iPhone link - works anywhere" : "Use SamDownloader on your iPhone";
+    $("phoneStep1").innerHTML = online
+      ? "Works on <b>any iPhone</b>, on Wi-Fi or mobile data. You can also send the link in a message."
+      : "Connect your iPhone to the <b>same Wi-Fi</b> as this computer.";
+    $("phoneUrlLabel").textContent = online ? "Link:" : "Or type this into Safari:";
+    $("phoneNote").innerHTML = online
+      ? "Works while SamDownloader is open on this computer. The link changes when SamDownloader restarts - open this again for the new one. Only share it with people you trust."
+      : "Keep SamDownloader open on this computer while you use it. If Windows asks about the firewall, click <b>Allow</b>.";
+    $("onlineStop").hidden = !online;
+    $("phoneBox").hidden = false;
+  };
   $("phoneBtn").onclick = async () => {
     const r = await fetch("/api/phone/start", { method: "POST" });
     const d = await r.json();
     if (!r.ok) return setStatus(d.error, "err");
-    $("phoneQr").innerHTML = d.qr;
-    $("phoneUrl").textContent = d.url;
-    $("phoneBox").hidden = false;
+    showLink(d, false);
+  };
+  $("onlineBtn").onclick = async () => {
+    $("onlineBtn").disabled = true;
+    setStatus("Creating your iPhone link… (up to 30 seconds)");
+    try {
+      const r = await fetch("/api/online/start", { method: "POST" });
+      const d = await r.json();
+      if (!r.ok) return setStatus(d.error, "err");
+      setStatus("");
+      showLink(d, true);
+    } catch { setStatus("Couldn't create the link. Try again.", "err"); }
+    finally { $("onlineBtn").disabled = false; }
+  };
+  $("onlineStop").onclick = async () => {
+    await fetch("/api/online/stop", { method: "POST" });
+    $("phoneBox").hidden = true;
+    setStatus("The online link is off.", "ok");
+  };
+  $("copyLink").onclick = () => {
+    const text = $("phoneUrl").textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+      .then(() => { $("copyLink").textContent = "Copied"; setTimeout(() => { $("copyLink").textContent = "Copy link"; }, 1500); })
+      .catch(() => { getSelection().selectAllChildren($("phoneUrl")); });
   };
   $("phoneClose").onclick = () => { $("phoneBox").hidden = true; };
 }

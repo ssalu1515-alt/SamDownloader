@@ -3,6 +3,7 @@
 Powered by yt-dlp (supports YouTube, Instagram, Facebook, TikTok, Snapchat,
 LinkedIn, X/Twitter, Pinterest, Reddit, Vimeo, Dailymotion and 1800+ more).
 """
+import atexit
 import os
 import shutil
 import subprocess
@@ -310,7 +311,7 @@ def sign_out(site_key):
 # computer-only endpoints below.
 
 PHONE_PORT = 8765
-LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start"}
+LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online_start", "online_stop"}
 _phone_server = None
 
 
@@ -335,7 +336,11 @@ PHONE_KEY = _phone_key()
 
 
 def is_local():
-    return request.remote_addr in ("127.0.0.1", "::1")
+    # The online link's connector (cloudflared) runs on this computer, so its visitors
+    # also come from 127.0.0.1: anything reaching the phone server counts as remote.
+    return (request.remote_addr in ("127.0.0.1", "::1")
+            and request.environ.get("SERVER_PORT") != str(PHONE_PORT)
+            and "Cf-Connecting-Ip" not in request.headers)
 
 
 @app.before_request
@@ -366,21 +371,110 @@ def lan_ip():
             return None
 
 
-@app.post("/api/phone/start")
-def phone_start():
+def _start_phone_server():
+    """Returns an error message, or None once the phone server is listening."""
     global _phone_server
-    ip = lan_ip()
-    if not ip or ip.startswith("127."):
-        return jsonify(error="This computer isn't connected to Wi-Fi or a network."), 400
     if _phone_server is None:
         try:
             _phone_server = make_server("0.0.0.0", PHONE_PORT, app, threaded=True)
         except OSError:
-            return jsonify(error=f"Port {PHONE_PORT} is in use by another program."), 400
+            return f"Port {PHONE_PORT} is in use by another program."
         threading.Thread(target=_phone_server.serve_forever, daemon=True).start()
-    url = f"http://{ip}:{PHONE_PORT}/?t={PHONE_KEY}"
+    return None
+
+
+def _link_response(url):
     qr = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=12, border=2)
     return jsonify(url=url, qr=qr.to_string(encoding="unicode"))
+
+
+@app.post("/api/phone/start")
+def phone_start():
+    ip = lan_ip()
+    if not ip or ip.startswith("127."):
+        return jsonify(error="This computer isn't connected to Wi-Fi or a network."), 400
+    error = _start_phone_server()
+    if error:
+        return jsonify(error=error), 400
+    return _link_response(f"http://{ip}:{PHONE_PORT}/?t={PHONE_KEY}")
+
+
+# ------------------------------------------------------------------ online link
+# Same phone page, reachable from anywhere (mobile data too) through a free Cloudflare
+# quick tunnel: cloudflared (bundled in bin/) connects out to Cloudflare, which gives a
+# random https://….trycloudflare.com address. Nothing is opened on the router. The
+# address changes each time it starts; visitors still need the secret key in the link.
+
+_tunnel = {"proc": None, "url": None}
+_tunnel_lock = threading.Lock()
+TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+
+def _cloudflared():
+    path = os.path.join(BIN_DIR, "cloudflared" + EXE)
+    return path if os.path.isfile(path) else shutil.which("cloudflared")
+
+
+def _stop_tunnel():
+    proc, _tunnel["proc"], _tunnel["url"] = _tunnel["proc"], None, None
+    if proc and proc.poll() is None:
+        proc.terminate()
+
+
+def _start_tunnel(timeout=45):
+    """Returns (url, error)."""
+    if _tunnel["proc"] and _tunnel["proc"].poll() is None and _tunnel["url"]:
+        return _tunnel["url"], None
+    _stop_tunnel()
+    exe = _cloudflared()
+    if not exe:
+        return None, "The online link part (cloudflared) is missing. Reinstall SamDownloader."
+    proc = subprocess.Popen(
+        [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{PHONE_PORT}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        text=True, encoding="utf-8", errors="replace",
+        creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0)
+    found, log = threading.Event(), []
+
+    def read():  # cloudflared logs to stderr; keep draining it so it never blocks
+        for line in proc.stderr:
+            log.append(line)
+            m = TUNNEL_URL.search(line)
+            if m and not found.is_set():
+                _tunnel["url"] = m.group(0)
+                found.set()
+        found.set()  # exited
+
+    _tunnel["proc"] = proc
+    threading.Thread(target=read, daemon=True).start()
+    if not found.wait(timeout) or not _tunnel["url"]:
+        tail = " ".join(log[-3:]).strip()
+        _stop_tunnel()
+        return None, ("Couldn't create the online link. Check the internet connection and try again."
+                      + (f" ({tail[:200]})" if tail else ""))
+    return _tunnel["url"], None
+
+
+atexit.register(_stop_tunnel)
+
+
+@app.post("/api/online/start")
+def online_start():
+    error = _start_phone_server()
+    if error:
+        return jsonify(error=error), 400
+    with _tunnel_lock:
+        url, error = _start_tunnel()
+    if error:
+        return jsonify(error=error), 502
+    return _link_response(f"{url}/?t={PHONE_KEY}")
+
+
+@app.post("/api/online/stop")
+def online_stop():
+    with _tunnel_lock:
+        _stop_tunnel()
+    return jsonify(ok=True)
 
 
 @app.get("/manifest.webmanifest")
@@ -399,7 +493,8 @@ def touch_icon():
 
 @app.route("/")
 def index():
-    return render_template("index.html", download_dir=DOWNLOAD_DIR, phone=not is_local(), ios=IS_IOS)
+    return render_template("index.html", download_dir=DOWNLOAD_DIR, phone=not is_local(), ios=IS_IOS,
+                           online="Cf-Connecting-Ip" in request.headers)
 
 
 @app.post("/api/info")

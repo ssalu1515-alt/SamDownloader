@@ -22,13 +22,17 @@ Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo and 1800+ more
 - **Mac:** open the .dmg and drag SamDownloader to Applications. The app isn't notarized by
   Apple, so the first time: right-click it → **Open**, or System Settings → Privacy & Security
   → **Open Anyway**.
-- **iPhone / iPad:** Apple doesn't allow downloader apps like this in the App Store, so install
-  the .ipa with **Sideloadly** or **AltStore** (free Apple ID). It works on everything from iOS 13
-  (iPhone 6s, SE, 7, 8, X …) to the newest iPhones. Downloads go to the Files app
-  (On My iPhone ▸ SamDownloader) and can be saved to Photos. Older iPhones that can't update
-  past iOS 12 (iPhone 5s, 6) can still use it through your computer: in the Windows or Mac app
-  click **📱 Use on iPhone**, scan the QR code with the iPhone camera (same Wi-Fi), and add it
-  to the Home Screen.
+- **iPhone / iPad - easiest, any iPhone, nothing to install:** open the Windows (or Mac) app
+  and click **🌐 iPhone link (anywhere)**. Scan the QR code with the iPhone camera, or send
+  the link in a message. It opens in Safari on Wi-Fi or mobile data; tap Share →
+  **Add to Home Screen** to keep it like an app. Downloads go to the Files app (Share →
+  **Save Video** puts them in Photos). It works while the app is open on your computer, and the
+  link changes each time the app restarts. Uses a free Cloudflare link; only people who have
+  the link (it includes a private key) can use it.
+- **iPhone / iPad - same Wi-Fi only:** **📱 Use on iPhone** does the same without Cloudflare.
+- **iPhone / iPad - installed app (advanced):** `SamDownloader-iOS.ipa` runs on the phone itself
+  (iOS 13 or newer). Apple only allows installing it with **AltStore** or **Sideloadly** and an
+  Apple ID, and it has to be refreshed every 7 days with a free Apple ID.
 
 ## Signing in
 
@@ -41,7 +45,7 @@ Logins are saved only on that device (Windows: `%LOCALAPPDATA%\SamDownloader\coo
 
 - `app.py`, `templates/` – download engine + UI (shared by the Windows, Mac and iPhone versions)
 - `desktop.py` – desktop app window (pywebview) and in-app sign-in
-- `bin/` – ffmpeg + QuickJS, downloaded by the build scripts
+- `bin/` – ffmpeg, QuickJS and cloudflared (for the iPhone link), downloaded by the build scripts
 - `android/` – Android app (Kotlin + Jetpack Compose, youtubedl-android)
 - `tools/smoke_test.py` – end-to-end download test used by the Mac build
 
@@ -65,6 +69,6 @@ APKs appear in `android/app/build/outputs/apk/release/`.
 
 ## Licences
 
-yt-dlp (Unlicense), FFmpeg (GPL build – see `bin/FFMPEG-LICENSE.txt`), QuickJS (MIT),
+yt-dlp (Unlicense), FFmpeg (GPL build – see `bin/FFMPEG-LICENSE.txt`), QuickJS (MIT), cloudflared (Apache-2.0),
 youtubedl-android (GPL-3.0). If you distribute the apps publicly, the GPL requires you
 to offer the source code too.

@@ -1,0 +1,25 @@
+# Build output (installers/APKs are published as GitHub Releases instead)
+dist/
+build/
+release/
+SamDownloader.spec
+__pycache__/
+*.pyc
+
+# Downloaded by build_windows.ps1 (ffmpeg's DLLs exceed GitHub's 100 MB file limit)
+bin/
+
+# Secrets - never commit: Android signing key and its passwords, site logins
+*.jks
+*.keystore
+keystore.properties
+cookies.txt
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.iml

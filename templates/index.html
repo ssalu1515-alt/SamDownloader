@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SamDownloader</title>
+<style>
+  :root {
+    --bg: #0f1020; --card: #1a1b33; --line: #2c2e52; --text: #f2f2ff; --muted: #a0a2c8;
+    --accent: #7c5cff; --accent2: #ff4fa3; --ok: #2ecc8f; --err: #ff5c6c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; font-family: "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #2a1f5c 0%, var(--bg) 55%); color: var(--text);
+    padding: 40px 16px;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 2.2rem; margin: 0 0 4px; text-align: center; }
+  h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; color: transparent; }
+  .sub { text-align: center; color: var(--muted); margin: 0 0 28px; }
+  .platforms { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 24px; }
+  .chip { font-size: .8rem; padding: 4px 12px; border-radius: 99px; background: var(--card); border: 1px solid var(--line); color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  input[type=text] {
+    flex: 1 1 300px; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line);
+    background: #10112a; color: var(--text); font-size: 1rem; outline: none;
+  }
+  input[type=text]:focus { border-color: var(--accent); }
+  button {
+    padding: 14px 20px; border: 0; border-radius: 10px; font-size: 1rem; font-weight: 600; cursor: pointer;
+    background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff;
+  }
+  button.ghost { background: #26284a; }
+  button:disabled { opacity: .5; cursor: wait; }
+  .preview { display: flex; gap: 16px; margin-top: 20px; flex-wrap: wrap; }
+  .preview img { align-self: flex-start; width: 220px; max-width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; background: #000; }
+  .meta { flex: 1 1 240px; min-width: 0; }
+  .meta h3 { margin: 0 0 6px; font-size: 1.05rem; overflow-wrap: anywhere; }
+  .meta p { margin: 0 0 12px; color: var(--muted); font-size: .9rem; }
+  .qualities { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .q { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: #10112a; color: var(--text); cursor: pointer; font-size: .9rem; font-weight: 500; }
+  .q.active { border-color: var(--accent); background: #2a2160; }
+  .q small { display: block; color: var(--muted); font-size: .75rem; font-weight: 400; margin-top: 2px; }
+  .q .hd { font-size: .65rem; font-weight: 700; padding: 1px 5px; border-radius: 4px; margin-left: 6px; background: linear-gradient(90deg, var(--accent), var(--accent2)); vertical-align: 1px; }
+  .kinds { display: inline-flex; background: #10112a; border: 1px solid var(--line); border-radius: 10px; padding: 3px; margin-bottom: 12px; }
+  .kind { padding: 8px 16px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 600; font-size: .9rem; cursor: pointer; }
+  .kind.active { background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff; }
+  .label { font-size: .8rem; color: var(--muted); margin: 0 0 6px; }
+  .note { margin: -4px 0 12px; padding: 8px 10px; border-radius: 8px; background: #2a2160; color: var(--text); font-size: .82rem; line-height: 1.4; }
+  .credit { margin: 28px 0 0; text-align: center; color: var(--muted); font-size: .85rem; letter-spacing: .02em; }
+  .credit span { font-weight: 700; background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; color: transparent; }
+  .fix { margin-top: 10px; padding: 10px 16px; font-size: .9rem; }
+  .accounts { margin-top: 20px; }
+  .accounts .label { font-weight: 600; color: var(--text); }
+  .accounts .label span { font-weight: 400; color: var(--muted); }
+  .acc-list { display: flex; flex-wrap: wrap; gap: 8px; }
+  .acc { display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); font-size: .9rem; }
+  .acc .st { font-size: .75rem; color: var(--muted); }
+  .acc .st.on { color: var(--ok); }
+  .acc button { padding: 6px 12px; font-size: .8rem; border-radius: 8px; }
+  .bar { height: 10px; background: #10112a; border-radius: 99px; overflow: hidden; margin-top: 16px; }
+  .bar div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .3s; }
+  .status { margin-top: 10px; font-size: .9rem; color: var(--muted); min-height: 1.2em; }
+  .status.err { color: var(--err); } .status.ok { color: var(--ok); }
+  .help { margin-top: 24px; color: var(--muted); font-size: .85rem; line-height: 1.6; }
+  .help b { color: var(--text); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span>SamDownloader</span></h1>
+  <p class="sub">Copy a video or status link, paste it below, and download in HD.</p>
+
+  <div class="platforms">
+    <span class="chip">YouTube</span><span class="chip">Instagram</span><span class="chip">Facebook</span>
+    <span class="chip">TikTok</span><span class="chip">Snapchat</span><span class="chip">LinkedIn</span>
+    <span class="chip">X / Twitter</span><span class="chip">Pinterest</span><span class="chip">Reddit</span>
+    <span class="chip">Vimeo</span><span class="chip">Threads</span><span class="chip">+1800 more</span>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <input id="url" type="text" placeholder="Paste link here... e.g. https://www.instagram.com/reel/..." autocomplete="off">
+      <button id="pasteBtn" class="ghost" title="Paste from clipboard">Paste</button>
+      <button id="fetchBtn">Get Video</button>
+    </div>
+
+    <div id="preview" class="preview" hidden>
+      <img id="thumb" alt="">
+      <div class="meta">
+        <h3 id="title"></h3>
+        <p id="info"></p>
+        <p id="note" class="note" hidden></p>
+        <div class="kinds">
+          <button class="kind active" data-kind="mp4">MP4 Video</button>
+          <button class="kind" data-kind="mp3">MP3 Audio</button>
+        </div>
+        <p class="label" id="qualityLabel">Quality</p>
+        <div id="qualities" class="qualities"></div>
+        <button id="dlBtn">Download</button>
+      </div>
+    </div>
+
+    <div id="barWrap" class="bar" hidden><div id="bar"></div></div>
+    <div id="status" class="status"></div>
+    <button id="fixBtn" class="fix" hidden></button>
+  </div>
+
+  <div class="accounts" id="accountsBox" hidden>
+    <p class="label">Accounts <span>- sign in only if a site asks (private videos, stories, or YouTube's "not a bot" check). Logins stay on this PC.</span></p>
+    <div id="accounts" class="acc-list"></div>
+  </div>
+
+  <div class="help">
+    <b>Saved to:</b> {{ download_dir }} &nbsp; <button class="ghost" id="folderBtn" style="padding:6px 12px;font-size:.8rem">Open folder</button><br>
+    <b>WhatsApp statuses</b> have no web link. On Android, open
+    <code>Internal storage/Android/media/com.whatsapp/WhatsApp/Media/.Statuses</code> after viewing a status, or share it to your PC.
+  </div>
+  <p class="credit">Developed by <span>MR SALLU</span></p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let quality = "best";
+let options = [];
+let downloadUrl = null;  // what to download (a Spotify link resolves to its YouTube match)
+let saveName = null;     // file name suggested by the server (e.g. "Alpha - Official Trailer")
+
+function setStatus(text, cls = "", action = null) {
+  $("status").textContent = text; $("status").className = "status " + cls;
+  showFix(action);
+}
+
+// ---- accounts / sign-in
+let accounts = [], canSignIn = false, signInPending = null;
+
+async function loadAccounts() {
+  try {
+    const d = await (await fetch("/api/accounts")).json();
+    accounts = d.accounts; canSignIn = d.can_sign_in;
+  } catch { return; }
+  $("accountsBox").hidden = !canSignIn;
+  $("accounts").innerHTML = "";
+  for (const a of accounts) {
+    const row = document.createElement("div"); row.className = "acc";
+    row.innerHTML = `<div><div class="name"></div><div class="st"></div></div><button></button>`;
+    row.querySelector(".name").textContent = a.name;
+    const st = row.querySelector(".st");
+    st.textContent = a.signed_in ? "Signed in" : "Not signed in"; st.classList.toggle("on", a.signed_in);
+    const b = row.querySelector("button");
+    b.textContent = a.signed_in ? "Sign out" : "Sign in";
+    if (a.signed_in) b.className = "ghost";
+    b.onclick = () => a.signed_in ? signOut(a.key) : signIn(a.key);
+    $("accounts").appendChild(row);
+  }
+  if (signInPending && accounts.find(a => a.key === signInPending)?.signed_in) {
+    const name = accounts.find(a => a.key === signInPending).name;
+    signInPending = null;
+    setStatus(`Signed in to ${name}. Try your link again.`, "ok");
+  }
+}
+
+async function signIn(key) {
+  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ site: key }) });
+  if (!r.ok) return setStatus((await r.json()).error, "err");
+  signInPending = key;
+  setStatus("Sign in using the window that just opened. It closes by itself when you're done.");
+}
+
+async function signOut(key) {
+  await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ site: key }) });
+  loadAccounts();
+}
+
+function showFix(action) {
+  const site = action && action.startsWith("login:") && canSignIn && accounts.find(a => a.key === action.slice(6));
+  $("fixBtn").hidden = !site;
+  if (site) {
+    $("fixBtn").textContent = `Sign in to ${site.name}`;
+    $("fixBtn").onclick = () => signIn(site.key);
+  }
+}
+
+loadAccounts();
+setInterval(() => { if (signInPending) loadAccounts(); }, 2000);
+function fmtTime(s) { if (!s) return ""; s = Math.round(s); const m = Math.floor(s / 60); return m + ":" + String(s % 60).padStart(2, "0"); }
+
+$("pasteBtn").onclick = async () => {
+  try { $("url").value = await navigator.clipboard.readText(); fetchInfo(); }
+  catch { setStatus("Clipboard blocked - press Ctrl+V in the box instead.", "err"); }
+};
+$("url").addEventListener("keydown", e => { if (e.key === "Enter") fetchInfo(); });
+$("url").addEventListener("paste", () => setTimeout(fetchInfo, 50));
+$("fetchBtn").onclick = fetchInfo;
+$("folderBtn").onclick = () => fetch("/api/open-folder", { method: "POST" });
+
+// Opening the page as ...?url=<link> looks the link up straight away.
+const startUrl = new URLSearchParams(location.search).get("url");
+if (startUrl) { $("url").value = startUrl; fetchInfo(); }
+
+async function fetchInfo() {
+  const url = $("url").value.trim();
+  if (!url) return setStatus("Please paste a link first.", "err");
+  $("fetchBtn").disabled = true; $("preview").hidden = true; $("barWrap").hidden = true;
+  setStatus("Looking up video...");
+  try {
+    const r = await fetch("/api/info", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+    const d = await r.json();
+    if (!r.ok) throw Object.assign(new Error(d.error), { action: d.action });
+    $("thumb").src = d.thumbnail || ""; $("thumb").hidden = !d.thumbnail;
+    $("title").textContent = d.title;
+    $("info").textContent = [d.site, d.uploader, fmtTime(d.duration), d.max_height ? `up to ${d.max_height}p` : ""].filter(Boolean).join(" • ");
+    $("note").textContent = d.note || ""; $("note").hidden = !d.note;
+    downloadUrl = d.download_url || url;
+    saveName = d.save_name || null;
+    options = d.options || [];
+    quality = d.default || "best";
+    setKind(quality === "mp3" || !options.some(o => o.kind === "mp4") ? "mp3" : "mp4");
+    $("preview").hidden = false;
+    setStatus("");
+  } catch (e) { setStatus(e.message, "err", e.action); }
+  $("fetchBtn").disabled = false;
+}
+
+function fmtSize(b) {
+  if (!b) return "";
+  return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB";
+}
+
+document.querySelectorAll(".kind").forEach(b => b.onclick = () => setKind(b.dataset.kind));
+
+function setKind(kind) {
+  document.querySelectorAll(".kind").forEach(b => b.classList.toggle("active", b.dataset.kind === kind));
+  const list = options.filter(o => o.kind === kind);
+  if (!list.some(o => o.key === quality)) quality = kind === "mp3" ? "mp3" : (list[0] || {}).key;
+  $("qualityLabel").textContent = kind === "mp3" ? "Audio (320 kbps)" : "Quality";
+  $("qualities").innerHTML = "";
+  for (const o of list) {
+    const b = document.createElement("button");
+    b.className = "q" + (o.key === quality ? " active" : "");
+    b.textContent = o.label;
+    if (o.hd) { const s = document.createElement("span"); s.className = "hd"; s.textContent = "HD"; b.appendChild(s); }
+    if (o.size) { const s = document.createElement("small"); s.textContent = "~" + fmtSize(o.size); b.appendChild(s); }
+    b.onclick = () => { quality = o.key; document.querySelectorAll(".q").forEach(x => x.classList.toggle("active", x === b)); };
+    $("qualities").appendChild(b);
+  }
+}
+
+$("dlBtn").onclick = async () => {
+  const url = downloadUrl || $("url").value.trim();
+  $("dlBtn").disabled = true; $("barWrap").hidden = false; $("bar").style.width = "0";
+  setStatus("Starting download...");
+  try {
+    const r = await fetch("/api/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, quality, save_name: saveName }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    poll(d.job_id);
+  } catch (e) { setStatus(e.message, "err"); $("dlBtn").disabled = false; }
+};
+
+async function poll(id) {
+  const r = await fetch("/api/progress/" + id);
+  const j = await r.json();
+  $("bar").style.width = (j.percent || 0) + "%";
+  if (j.status === "downloading") setStatus(`Downloading ${j.percent}%  ${j.speed ? "• " + j.speed : ""}  ${j.eta ? "• ETA " + j.eta : ""}`);
+  else if (j.status === "processing") setStatus(quality === "mp3" ? "Converting to MP3..." : "Finishing MP4 file...");
+  else if (j.status === "done") {
+    setStatus("Done! Saved as " + j.filename, "ok"); $("dlBtn").disabled = false;
+    return;
+  } else if (j.status === "error") { setStatus(j.error, "err", j.action); $("dlBtn").disabled = false; return; }
+  setTimeout(() => poll(id), 700);
+}
+</script>
+</body>
+</html>

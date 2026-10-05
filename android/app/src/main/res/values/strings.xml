@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">SamDownloader</string>
+    <string name="share_label">Download with SamDownloader</string>
+</resources>

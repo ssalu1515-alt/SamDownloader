@@ -73,6 +73,12 @@ final class MainViewController: UIViewController {
             stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
         ])
 
+        // tests/simulator_test.sh starts the app on a tab or link (e.g. SAMDL_START=tab=settings),
+        // since opening samdownloader:// from the test tool needs a tap on "Open".
+        if let start = ProcessInfo.processInfo.environment["SAMDL_START"], let eq = start.firstIndex(of: "=") {
+            pending = (String(start[..<eq]), String(start[start.index(after: eq)...]))
+        }
+
         PythonHost.waitUntilReady { [weak self] ready in
             ready ? self?.showPage() : self?.showFailure()
         }

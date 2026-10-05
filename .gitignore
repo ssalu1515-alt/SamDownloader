@@ -15,6 +15,18 @@ bin/
 keystore.properties
 cookies.txt
 
+# iOS build inputs/outputs (fetched or copied by ios/build_ios.sh)
+ios/Python.xcframework/
+ios/.python-support/
+ios/app_packages/
+ios/app/app.py
+ios/app/templates/
+ios/app/assets/
+ios/build/
+ios/Payload/
+ios/SamDownloader.xcodeproj/
+ios/SamDownloader/Info.plist
+
 # Android / Gradle
 android/.gradle/
 android/.kotlin/

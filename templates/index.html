@@ -120,7 +120,7 @@
         <p id="note" class="note" hidden></p>
         <div class="kinds">
           <button class="kind active" data-kind="mp4">MP4 Video</button>
-          <button class="kind" data-kind="mp3">MP3 Audio</button>
+          <button class="kind" data-kind="mp3">{{ "Audio" if ios else "MP3 Audio" }}</button>
         </div>
         <p class="label" id="qualityLabel">Quality</p>
         <div id="qualities" class="qualities"></div>
@@ -131,6 +131,7 @@
     <div id="barWrap" class="bar" hidden><div id="bar"></div></div>
     <div id="status" class="status"></div>
     <button id="fixBtn" class="fix" hidden></button>
+    <button id="shareBtn" class="fix ghost" hidden>Share</button>
   </div>
 
   <div class="accounts" id="accountsBox" hidden>
@@ -139,7 +140,10 @@
   </div>
 
   <div class="help">
-  {% if phone %}
+  {% if ios %}
+    Downloads are kept in the <b>Files</b> app → On My iPhone → <b>SamDownloader</b>.
+    Tap <b>Save to Photos</b> after a download to put a video in your Photos.
+  {% elif phone %}
     After a download, tap <b>Save to iPhone</b>, then open it from the <b>Files</b> app → Downloads
     (tap Share → <b>Save Video</b> to put it in Photos).<br>
     Tip: tap Share → <b>Add to Home Screen</b> to use SamDownloader like an app.
@@ -225,6 +229,7 @@ async function signOut(key) {
 function showFix(action) {
   const site = action && action.startsWith("login:") && canSignIn && accounts.find(a => a.key === action.slice(6));
   $("fixBtn").hidden = !site;
+  $("shareBtn").hidden = true;
   if (site) {
     $("fixBtn").textContent = `Sign in to ${site.name}`;
     $("fixBtn").onclick = () => signIn(site.key);
@@ -235,7 +240,14 @@ loadAccounts();
 setInterval(() => { if (signInPending) loadAccounts(); }, 2000);
 function fmtTime(s) { if (!s) return ""; s = Math.round(s); const m = Math.floor(s / 60); return m + ":" + String(s % 60).padStart(2, "0"); }
 
+const IOS = {{ "true" if ios else "false" }};  // running inside the SamDownloader iOS app
+const native = msg => window.webkit.messageHandlers.samdl.postMessage(msg);
+// Replies from the iOS app (see ios/SamDownloader/WebView.swift)
+window.samdlPasted = text => { $("url").value = text.trim(); if (text.trim()) fetchInfo(); };
+window.samdlNotice = text => setStatus(text, /^Saved/.test(text) ? "ok" : "err");
+
 $("pasteBtn").onclick = async () => {
+  if (IOS) return native({ action: "paste" });
   try { $("url").value = await navigator.clipboard.readText(); fetchInfo(); }
   catch { setStatus("Clipboard blocked - press Ctrl+V in the box instead.", "err"); }
 };
@@ -244,7 +256,7 @@ $("url").addEventListener("paste", () => setTimeout(fetchInfo, 50));
 $("fetchBtn").onclick = fetchInfo;
 const PHONE = {{ "true" if phone else "false" }};  // page opened from a phone over Wi-Fi
 
-if (!PHONE) {
+if (!PHONE && !IOS) {
   $("folderBtn").onclick = () => fetch("/api/open-folder", { method: "POST" });
   $("phoneBtn").onclick = async () => {
     const r = await fetch("/api/phone/start", { method: "POST" });
@@ -296,7 +308,7 @@ function setKind(kind) {
   document.querySelectorAll(".kind").forEach(b => b.classList.toggle("active", b.dataset.kind === kind));
   const list = options.filter(o => o.kind === kind);
   if (!list.some(o => o.key === quality)) quality = kind === "mp3" ? "mp3" : (list[0] || {}).key;
-  $("qualityLabel").textContent = kind === "mp3" ? "Audio (320 kbps)" : "Quality";
+  $("qualityLabel").textContent = kind === "mp3" ? (IOS ? "Audio (M4A)" : "Audio (320 kbps)") : "Quality";
   $("qualities").innerHTML = "";
   for (const o of list) {
     const b = document.createElement("button");
@@ -326,10 +338,18 @@ async function poll(id) {
   const j = await r.json();
   $("bar").style.width = (j.percent || 0) + "%";
   if (j.status === "downloading") setStatus(`Downloading ${j.percent}%  ${j.speed ? "• " + j.speed : ""}  ${j.eta ? "• ETA " + j.eta : ""}`);
-  else if (j.status === "processing") setStatus(quality === "mp3" ? "Converting to MP3..." : "Finishing MP4 file...");
+  else if (j.status === "processing") setStatus(quality === "mp3" && !IOS ? "Converting to MP3..." : "Finishing MP4 file...");
   else if (j.status === "done") {
     $("dlBtn").disabled = false;
-    if (PHONE) {
+    if (IOS) {
+      setStatus("Done! Saved in Files → SamDownloader.", "ok");
+      const isVideo = /\.(mp4|mov|m4v)$/i.test(j.filename);
+      $("fixBtn").textContent = isVideo ? "Save to Photos" : "Share";
+      $("fixBtn").onclick = () => native({ action: isVideo ? "save" : "share", path: j.filepath });
+      $("fixBtn").hidden = false;
+      $("shareBtn").onclick = () => native({ action: "share", path: j.filepath });
+      $("shareBtn").hidden = !isVideo;
+    } else if (PHONE) {
       setStatus("Ready! Tap Save to iPhone.", "ok");
       $("fixBtn").textContent = "Save to iPhone";
       $("fixBtn").onclick = () => { location.href = "/api/file/" + id; };

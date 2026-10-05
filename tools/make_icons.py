@@ -44,6 +44,16 @@ def main():
     icon.save(os.path.join(win, "icon.icns"))
     draw_icon(rounded=False).resize((512, 512), Image.LANCZOS).convert("RGB").save(os.path.join(win, "icon-square.png"))
 
+    # iOS app icon: one 1024px square image (iOS rounds the corners).
+    ios_icons = os.path.join(ROOT, "ios", "SamDownloader", "Assets.xcassets", "AppIcon.appiconset")
+    os.makedirs(ios_icons, exist_ok=True)
+    draw_icon(rounded=False).convert("RGB").save(os.path.join(ios_icons, "icon-1024.png"))
+    with open(os.path.join(ios_icons, "Contents.json"), "w") as f:
+        f.write('{"images":[{"filename":"icon-1024.png","idiom":"universal","platform":"ios","size":"1024x1024"}],'
+                '"info":{"author":"xcode","version":1}}\n')
+    with open(os.path.join(os.path.dirname(ios_icons), "Contents.json"), "w") as f:
+        f.write('{"info":{"author":"xcode","version":1}}\n')
+
     res = os.path.join(ROOT, "android", "app", "src", "main", "res")
     square = draw_icon(rounded=False)
     for name, size in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():

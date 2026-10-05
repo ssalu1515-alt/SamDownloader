@@ -1,0 +1,63 @@
+# Builds and tests the iOS app on GitHub's Mac runners.
+# Run it from the Actions tab, or: gh workflow run build-ios.yml -f release_tag=v1.0.0
+name: Build iOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Attach the .ipa to this release (leave empty to only keep it as an artifact)"
+        required: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tools
+        run: |
+          brew install xcodegen
+          python -m pip install -q "yt-dlp[default]"
+          mkdir -p bin
+          for tool in ffmpeg ffprobe; do   # only used to create test media
+            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/${tool}-darwin-arm64.gz" | gunzip > "bin/$tool"
+          done
+          chmod +x bin/ffmpeg bin/ffprobe
+          xcodebuild -version
+
+      - name: JavaScriptCore YouTube solver gives the same answers as on desktop
+        run: python ios/tests/test_jsc.py
+
+      - name: Build for the iOS Simulator
+        run: bash ios/build_ios.sh simulator
+
+      - name: Test in the iOS Simulator (engine, JavaScriptCore, AVFoundation merge, real download)
+        run: bash ios/tests/simulator_test.sh
+
+      - name: Build for iPhone (unsigned .ipa - sign with Sideloadly)
+        run: bash ios/build_ios.sh device
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: SamDownloader-iOS
+          path: |
+            release/SamDownloader-iOS.ipa
+            release/ios-test/
+
+      - name: Attach to release
+        if: ${{ inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: gh release upload "$TAG" release/SamDownloader-iOS.ipa --clobber

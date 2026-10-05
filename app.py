@@ -25,15 +25,20 @@ import yt_dlp
 
 FROZEN = getattr(sys, "frozen", False)
 IS_WINDOWS = sys.platform == "win32"
+# iOS app: no ffmpeg or subprocesses. Video and audio are downloaded separately and
+# joined by AVFoundation in the Swift host (see ios/); audio is saved as M4A.
+IS_IOS = sys.platform == "ios"
 EXE = ".exe" if IS_WINDOWS else ""
 # Bundled resources (templates, ffmpeg) live in _MEIPASS when packaged (.exe / .app);
 # user files (cookies.txt) live next to the executable / script.
 RES_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 BASE_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
 BIN_DIR = os.path.join(RES_DIR, "bin")  # ffmpeg + qjs (bundled into the app)
-DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "SamDownloader")
+DOWNLOAD_DIR = os.environ.get("SAMDL_DOWNLOAD_DIR") or os.path.join(os.path.expanduser("~"), "Downloads", "SamDownloader")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
-if IS_WINDOWS:
+if os.environ.get("SAMDL_DATA_DIR"):
+    DATA_DIR = os.environ["SAMDL_DATA_DIR"]
+elif IS_WINDOWS:
     DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SamDownloader")
 elif sys.platform == "darwin":
     DATA_DIR = os.path.expanduser("~/Library/Application Support/SamDownloader")
@@ -56,11 +61,20 @@ def quality_opts(quality):
     WhatsApp, TVs) and merging is a quick copy instead of a re-encode.
     """
     if quality == "mp3":
+        if IS_IOS:  # no ffmpeg to convert; M4A (AAC) plays everywhere
+            return {"format": "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best"}
         return {
             "format": "bestaudio/best",
             "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}],
         }
     res = f"res:{int(quality)}" if quality.isdigit() else "res"
+    if IS_IOS:
+        # AVFoundation can only join H.264/HEVC video with AAC audio into an MP4.
+        return {
+            "format": ("bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]"
+                       "/best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/best"),
+            "format_sort": [res, "vcodec:h264", "acodec:m4a"],
+        }
     return {
         "format": "bestvideo*+bestaudio/best",
         "format_sort": [res, "vcodec:h264", "acodec:m4a"],
@@ -106,7 +120,7 @@ def base_opts():
     qjs = os.path.join(BIN_DIR, "qjs" + EXE)
     if os.path.isfile(qjs):
         runtimes["quickjs"] = {"path": qjs}
-    if runtimes:
+    if runtimes and not IS_IOS:  # iOS uses the in-process JavaScriptCore solver (ios/app/samdl_jsc.py)
         opts["js_runtimes"] = runtimes
     if os.path.isfile(os.path.join(BIN_DIR, "ffmpeg" + EXE)):
         opts["ffmpeg_location"] = BIN_DIR
@@ -385,7 +399,7 @@ def touch_icon():
 
 @app.route("/")
 def index():
-    return render_template("index.html", download_dir=DOWNLOAD_DIR, phone=not is_local())
+    return render_template("index.html", download_dir=DOWNLOAD_DIR, phone=not is_local(), ios=IS_IOS)
 
 
 @app.post("/api/info")
@@ -426,15 +440,16 @@ def info():
         picked = pick_formats(data, q)
         res = max((resolution(f) or 0 for f in picked), default=0)
         duration = data.get("duration")
-        if q == "mp3":
+        if q == "mp3" and not IS_IOS:
             # Converted at 320 kbps, so size depends only on length.
             size = int(320_000 / 8 * duration) if duration else None
         else:
             size = estimate_size(picked, duration)
+        audio_label = "M4A Audio" if IS_IOS else "MP3 Audio"
         options.append({
             "key": q,
             "kind": "mp3" if q == "mp3" else "mp4",
-            "label": "MP3 Audio" if q == "mp3" else (f"{res}p" if res else "Trailer" if trailer else "Best"),
+            "label": audio_label if q == "mp3" else (f"{res}p" if res else "Trailer" if trailer else "Best"),
             "hd": q != "mp3" and res >= 720,
             "size": size,
         })
@@ -527,6 +542,7 @@ def run_download(job_id, url, quality, save_name=None):
             if len(parts) < n_parts:
                 total += sum((f.get("filesize") or f.get("filesize_approx") or 0)
                              for f in (info.get("requested_formats") or [])[len(parts):])
+            total = job.get("expected_total") or total  # iOS downloads parts one by one
             percent = round(min(done * 100 / total, 99.9), 1) if total else 0
             job.update(
                 status="downloading",
@@ -552,15 +568,61 @@ def run_download(job_id, url, quality, save_name=None):
     opts["postprocessor_hooks"] = [post_hook]
 
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            data = ydl.extract_info(url, download=True)
-            if data.get("_type") == "playlist" and data.get("entries"):
-                data = next(e for e in data["entries"] if e)
-            path = data["requested_downloads"][0]["filepath"]
+        if IS_IOS:
+            path = _ios_download(job, url, opts)
+        else:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                data = ydl.extract_info(url, download=True)
+                if data.get("_type") == "playlist" and data.get("entries"):
+                    data = next(e for e in data["entries"] if e)
+                path = data["requested_downloads"][0]["filepath"]
         job.update(status="done", percent=100, filepath=path, filename=os.path.basename(path))
     except Exception as e:  # noqa: BLE001
         msg, action = friendly_error(e, url)
         job.update(status="error", error=msg, action=action)
+
+
+def _ios_download(job, url, opts):
+    """iOS has no ffmpeg: download the chosen video and audio formats one by one, then
+    have the Swift host join them with AVFoundation (a lossless copy into MP4)."""
+    with yt_dlp.YoutubeDL(dict(opts, progress_hooks=[])) as ydl:
+        info = ydl.extract_info(url, download=False)
+    if info.get("_type") == "playlist" and info.get("entries"):
+        info = next(e for e in info["entries"] if e)
+    parts = info.get("requested_formats") or [info]
+    if len(parts) == 1:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            data = ydl.extract_info(info["webpage_url"], download=True)
+        return data["requested_downloads"][0]["filepath"]
+
+    job["expected_total"] = sum(f.get("filesize") or f.get("filesize_approx") or 0 for f in parts) or None
+    final = yt_dlp.YoutubeDL(opts).prepare_filename(dict(info, ext="mp4"))
+    stem = os.path.splitext(final)[0]
+    files = []
+    for f in parts:
+        part_opts = dict(opts, format=f["format_id"], outtmpl=f"{stem}.part-{f['format_id']}.%(ext)s")
+        part_opts.pop("format_sort", None)
+        with yt_dlp.YoutubeDL(part_opts) as ydl:
+            data = ydl.extract_info(info["webpage_url"], download=True)
+        files.append(data["requested_downloads"][0]["filepath"])
+    job.update(status="processing", percent=100, speed="", eta="")
+    video, audio = (files if parts[0].get("vcodec") != "none" else files[::-1])
+    try:
+        ios_merge(video, audio, final)
+    finally:
+        for p in files:
+            if os.path.exists(p):
+                os.remove(p)
+    return final
+
+
+def ios_merge(video, audio, out):
+    """Calls the AVFoundation merger the Swift host passes in SAMDL_MERGE_FN."""
+    import ctypes
+    addr = int(os.environ["SAMDL_MERGE_FN"])
+    merge = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p)(addr)
+    if merge(video.encode(), audio.encode(), out.encode()) != 0 or not os.path.exists(out):
+        raise RuntimeError("Couldn't join the video and audio on this iPhone.")
 
 
 @app.post("/api/download")
@@ -581,7 +643,8 @@ def progress(job_id):
     job = jobs.get(job_id)
     if not job:
         return jsonify(error="Unknown job"), 404
-    return jsonify({k: v for k, v in job.items() if k != "filepath"})
+    hidden = {"expected_total"} if IS_IOS else {"filepath", "expected_total"}  # the iOS host saves by path
+    return jsonify({k: v for k, v in job.items() if k not in hidden})
 
 
 @app.get("/api/file/<job_id>")

@@ -47,9 +47,10 @@ else
   # Every binary in the app must run on the oldest supported iOS (see project.yml)
   TOO_NEW=$(find build/Build/Products/Release-iphoneos/SamDownloader.app -type f | while read -r f; do
     xcrun vtool -show-build "$f" 2>/dev/null | awk -v f="${f#build/Build/Products/Release-iphoneos/}" \
-      '$1 == "minos" && $2 + 0 > 13 { print "  needs iOS " $2 ": " f }'
+      '$1 == "minos" && $2 + 0 > 13 { print "  needs iOS " $2 ": " f }' || true  # vtool fails on non-binaries
   done)
   if [ -n "$TOO_NEW" ]; then echo "Some files need a newer iOS than 13.0:"; echo "$TOO_NEW"; exit 1; fi
+  echo "All binaries run on iOS 13.0 or newer"
   # Ad-hoc signed only: Sideloadly (or AltStore) re-signs it with the user's Apple ID.
   rm -rf Payload && mkdir Payload
   cp -R build/Build/Products/Release-iphoneos/SamDownloader.app Payload/

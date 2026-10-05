@@ -31,7 +31,8 @@ Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo and 1800+ more
   the link (it includes a private key) can use it.
 - **iPhone / iPad - same Wi-Fi only:** **📱 Use on iPhone** does the same without Cloudflare.
 - **iPhone / iPad - installed app (advanced):** `SamDownloader-iOS.ipa` runs on the phone itself
-  (iOS 13 or newer). Apple only allows installing it with **AltStore** or **Sideloadly** and an
+  (iOS 13 or newer), with the same Download / Accounts / Settings tabs as the Android app and
+  *Share → SamDownloader* from other apps. Apple only allows installing it with **AltStore** or **Sideloadly** and an
   Apple ID, and it has to be refreshed every 7 days with a free Apple ID.
 
 ## Signing in

@@ -69,10 +69,6 @@ download "https://www.youtube.com/watch?v=jNQXAC9IVRw" best || echo "(YouTube do
 echo "== Share extension is inside the app"
 ls -d "$APP/PlugIns/ShareExtension.appex"
 
-echo "== samdownloader:// is registered (iOS asks \"Open in SamDownloader?\")"
-xcrun simctl openurl "$DEVICE" "samdownloader://tab/settings"; sleep 2
-xcrun simctl io "$DEVICE" screenshot "$OUT/url-scheme.png"
-
 echo "== The new screens, and a shared link opening in the app"
 relaunch() {  # SAMDL_START=<tab|url>=<value>, as a shared link or tab link would pass it
   xcrun simctl terminate "$DEVICE" "$BUNDLE" || true
@@ -83,4 +79,7 @@ relaunch() {  # SAMDL_START=<tab|url>=<value>, as a shared link or tab link woul
 relaunch "tab=settings" 3;  xcrun simctl io "$DEVICE" screenshot "$OUT/settings.png"
 relaunch "tab=accounts" 3;  xcrun simctl io "$DEVICE" screenshot "$OUT/accounts.png"
 relaunch "url=https://www.w3schools.com/html/mov_bbb.mp4" 8; xcrun simctl io "$DEVICE" screenshot "$OUT/screenshot.png"
+echo "== samdownloader:// is registered (iOS asks \"Open in SamDownloader?\")"
+xcrun simctl openurl "$DEVICE" "samdownloader://tab/settings"; sleep 2
+xcrun simctl io "$DEVICE" screenshot "$OUT/url-scheme.png"
 echo "iOS simulator test passed"

@@ -86,7 +86,10 @@ enum Merger {
 
     /// Blocking; called from Python's download thread, never the main thread.
     static func merge(video: URL, audio: URL, output: URL) -> Bool {
-        guard let tracks = loadTracks(video: AVURLAsset(url: video), audio: AVURLAsset(url: audio)) else {
+        // Keep the assets in variables until the export ends: their tracks don't retain them.
+        let videoAsset = AVURLAsset(url: video), audioAsset = AVURLAsset(url: audio)
+        defer { withExtendedLifetime((videoAsset, audioAsset)) {} }
+        guard let tracks = loadTracks(video: videoAsset, audio: audioAsset) else {
             NSLog("SamDownloader merge: missing video or audio track")
             return false
         }

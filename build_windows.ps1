@@ -20,7 +20,7 @@ if (-not (Test-Path bin\ffmpeg.exe) -or -not (Test-Path bin\qjs.exe)) {
 
 python -m pip install -q -U -r requirements.txt pywebview pyinstaller
 python -m PyInstaller --noconfirm --clean --windowed --name SamDownloader --icon assets\icon.ico `
-  --add-data "templates;templates" `
+  --add-data "templates;templates" --add-data "assets;assets" `
   --collect-data yt_dlp_ejs --collect-all webview `
   --distpath dist --workpath build desktop.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }

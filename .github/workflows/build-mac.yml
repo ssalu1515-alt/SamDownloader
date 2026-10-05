@@ -1,0 +1,61 @@
+# Builds the macOS app on GitHub's Mac runners (a Mac app can only be built on a Mac).
+# Run it from the Actions tab, or: gh workflow run build-mac.yml -f release_tag=v1.0.0
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Attach the .dmg files to this release (leave empty to only keep them as artifacts)"
+        required: false
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15          # Apple Silicon (M1/M2/M3/M4)
+          - runner: macos-15-intel    # Intel Macs
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build app and disk image
+        run: bash build_mac.sh
+
+      - name: Smoke test (lookup, MP4 download, MP3 conversion with the bundled ffmpeg)
+        run: python tools/smoke_test.py
+
+      - name: Launch the built app and check it answers
+        run: |
+          APP=dist/SamDownloader.app/Contents/MacOS/SamDownloader
+          "$APP" & PID=$!
+          for i in $(seq 1 30); do
+            PORT=$(lsof -nP -a -p $PID -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{split($9,a,":"); print a[length(a)]; exit}')
+            [ -n "$PORT" ] && break; sleep 1
+          done
+          echo "app listening on port: ${PORT:-none}"
+          curl -fsS "http://127.0.0.1:$PORT/api/accounts" | head -c 200; echo
+          kill $PID || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SamDownloader-${{ matrix.runner }}
+          path: release/*.dmg
+
+      - name: Attach to release
+        if: ${{ inputs.release_tag != '' || startsWith(github.ref, 'refs/tags/') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: gh release upload "$TAG" release/*.dmg --clobber

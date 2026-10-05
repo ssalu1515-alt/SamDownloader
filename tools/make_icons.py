@@ -40,6 +40,9 @@ def main():
     os.makedirs(win, exist_ok=True)
     icon.save(os.path.join(win, "icon.ico"), sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
     icon.resize((512, 512), Image.LANCZOS).save(os.path.join(win, "icon.png"))
+    # macOS app icon, and a square one for the iPhone Home Screen (iOS rounds the corners itself).
+    icon.save(os.path.join(win, "icon.icns"))
+    draw_icon(rounded=False).resize((512, 512), Image.LANCZOS).convert("RGB").save(os.path.join(win, "icon-square.png"))
 
     res = os.path.join(ROOT, "android", "app", "src", "main", "res")
     square = draw_icon(rounded=False)

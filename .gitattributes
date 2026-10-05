@@ -1,0 +1,4 @@
+# Shell scripts and gradlew run on macOS/Linux and must keep LF line endings.
+*.sh text eol=lf
+android/gradlew text eol=lf
+*.bat text eol=crlf

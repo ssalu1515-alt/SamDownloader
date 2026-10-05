@@ -5,27 +5,40 @@ LinkedIn, X/Twitter, Pinterest, Reddit, Vimeo, Dailymotion and 1800+ more).
 """
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import json
 import re
+import secrets
+import socket
 import urllib.request
 import uuid
 import webbrowser
 from urllib.parse import urlparse
 
 from flask import Flask, jsonify, render_template, request, send_file
+from werkzeug.serving import make_server
+import qrcode
+import qrcode.image.svg
 import yt_dlp
 
 FROZEN = getattr(sys, "frozen", False)
-# Bundled resources (templates, ffmpeg) live in _MEIPASS when packaged as .exe;
-# user files (cookies.txt) live next to the .exe / script.
+IS_WINDOWS = sys.platform == "win32"
+EXE = ".exe" if IS_WINDOWS else ""
+# Bundled resources (templates, ffmpeg) live in _MEIPASS when packaged (.exe / .app);
+# user files (cookies.txt) live next to the executable / script.
 RES_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 BASE_DIR = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
-BIN_DIR = os.path.join(RES_DIR, "bin")  # ffmpeg + qjs (bundled into the .exe)
+BIN_DIR = os.path.join(RES_DIR, "bin")  # ffmpeg + qjs (bundled into the app)
 DOWNLOAD_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "SamDownloader")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
-DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SamDownloader")
+if IS_WINDOWS:
+    DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SamDownloader")
+elif sys.platform == "darwin":
+    DATA_DIR = os.path.expanduser("~/Library/Application Support/SamDownloader")
+else:
+    DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "SamDownloader")
 COOKIE_FILE = os.path.join(DATA_DIR, "cookies.txt")
 
 app = Flask(__name__, template_folder=os.path.join(RES_DIR, "templates"))
@@ -90,12 +103,12 @@ def base_opts():
     for name in ("deno", "node"):
         if shutil.which(name):
             runtimes[name] = {}
-    qjs = os.path.join(BIN_DIR, "qjs.exe")
+    qjs = os.path.join(BIN_DIR, "qjs" + EXE)
     if os.path.isfile(qjs):
         runtimes["quickjs"] = {"path": qjs}
     if runtimes:
         opts["js_runtimes"] = runtimes
-    if os.path.isfile(os.path.join(BIN_DIR, "ffmpeg.exe")):
+    if os.path.isfile(os.path.join(BIN_DIR, "ffmpeg" + EXE)):
         opts["ffmpeg_location"] = BIN_DIR
     # Logins made in the app (or a cookies.txt placed next to the app) let yt-dlp get
     # past YouTube's bot check and download private/login-only posts.
@@ -276,9 +289,103 @@ def sign_out(site_key):
             f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
 
 
+# ------------------------------------------------------------------ phone mode
+# "Use on iPhone": serves this same page on the local Wi-Fi so a phone can use it in
+# Safari (iOS doesn't allow a downloader app like this). Off until the user turns it
+# on; other devices must present the secret key from the QR code, and can't use the
+# computer-only endpoints below.
+
+PHONE_PORT = 8765
+LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start"}
+_phone_server = None
+
+
+def _phone_key():
+    """Kept across restarts so a phone's Home Screen shortcut keeps working."""
+    path = os.path.join(DATA_DIR, "phone_key")
+    try:
+        with open(path, encoding="utf-8") as f:
+            key = f.read().strip()
+        if key:
+            return key
+    except OSError:
+        pass
+    key = secrets.token_urlsafe(12)
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(key)
+    return key
+
+
+PHONE_KEY = _phone_key()
+
+
+def is_local():
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
+@app.before_request
+def guard_remote():
+    if is_local():
+        return None
+    if PHONE_KEY not in (request.args.get("t"), request.cookies.get("sdt")):
+        return "SamDownloader: scan the QR code shown in the app on your computer.", 403
+    if request.endpoint in LOCAL_ONLY_ENDPOINTS:
+        return jsonify(error="This only works on the computer running SamDownloader."), 403
+    return None
+
+
+@app.after_request
+def remember_phone(resp):
+    if not is_local() and request.args.get("t") == PHONE_KEY:
+        resp.set_cookie("sdt", PHONE_KEY, max_age=365 * 24 * 3600, samesite="Lax")
+    return resp
+
+
+def lan_ip():
+    """This computer's address on the local network (no traffic is sent)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+        except OSError:
+            return None
+
+
+@app.post("/api/phone/start")
+def phone_start():
+    global _phone_server
+    ip = lan_ip()
+    if not ip or ip.startswith("127."):
+        return jsonify(error="This computer isn't connected to Wi-Fi or a network."), 400
+    if _phone_server is None:
+        try:
+            _phone_server = make_server("0.0.0.0", PHONE_PORT, app, threaded=True)
+        except OSError:
+            return jsonify(error=f"Port {PHONE_PORT} is in use by another program."), 400
+        threading.Thread(target=_phone_server.serve_forever, daemon=True).start()
+    url = f"http://{ip}:{PHONE_PORT}/?t={PHONE_KEY}"
+    qr = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=12, border=2)
+    return jsonify(url=url, qr=qr.to_string(encoding="unicode"))
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return jsonify(
+        name="SamDownloader", short_name="SamDownloader", display="standalone",
+        start_url=f"/?t={PHONE_KEY}", background_color="#0f1020", theme_color="#0f1020",
+        icons=[{"src": "/apple-touch-icon.png", "sizes": "512x512", "type": "image/png"}],
+    )
+
+
+@app.get("/apple-touch-icon.png")
+def touch_icon():
+    return send_file(os.path.join(RES_DIR, "assets", "icon-square.png"), mimetype="image/png")
+
+
 @app.route("/")
 def index():
-    return render_template("index.html", download_dir=DOWNLOAD_DIR)
+    return render_template("index.html", download_dir=DOWNLOAD_DIR, phone=not is_local())
 
 
 @app.post("/api/info")
@@ -488,7 +595,7 @@ def get_file(job_id):
 @app.get("/api/accounts")
 def accounts():
     return jsonify(
-        can_sign_in=LOGIN_HANDLER is not None,
+        can_sign_in=LOGIN_HANDLER is not None and is_local(),
         accounts=[{"key": k, "name": s["name"], "signed_in": signed_in(k)} for k, s in SITES.items()],
     )
 
@@ -514,7 +621,10 @@ def logout():
 
 @app.post("/api/open-folder")
 def open_folder():
-    os.startfile(DOWNLOAD_DIR)  # Windows
+    if IS_WINDOWS:
+        os.startfile(DOWNLOAD_DIR)
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", DOWNLOAD_DIR])
     return jsonify(ok=True)
 
 

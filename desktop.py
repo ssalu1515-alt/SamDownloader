@@ -7,7 +7,10 @@ import threading
 # A windowed .exe has no console: sys.stdout/stderr are None and any warning
 # yt-dlp prints would crash the download. Send them to a log file instead.
 if sys.stdout is None or sys.stderr is None:
-    _log_dir = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SamDownloader")
+    if sys.platform == "darwin":
+        _log_dir = os.path.expanduser("~/Library/Logs/SamDownloader")
+    else:
+        _log_dir = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "SamDownloader")
     os.makedirs(_log_dir, exist_ok=True)
     _log = open(os.path.join(_log_dir, "log.txt"), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     sys.stdout = sys.stdout or _log

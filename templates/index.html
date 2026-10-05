@@ -2,8 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SamDownloader</title>
+<!-- iPhone "Add to Home Screen" support -->
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SamDownloader">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1020">
 <style>
   :root {
     --bg: #0f1020; --card: #1a1b33; --line: #2c2e52; --text: #f2f2ff; --muted: #a0a2c8;
@@ -49,6 +57,22 @@
   .kind.active { background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #fff; }
   .label { font-size: .8rem; color: var(--muted); margin: 0 0 6px; }
   .note { margin: -4px 0 12px; padding: 8px 10px; border-radius: 8px; background: #2a2160; color: var(--text); font-size: .82rem; line-height: 1.4; }
+  button.small { padding: 6px 12px; font-size: .8rem; }
+  .phone-box { position: fixed; inset: 0; background: rgba(5, 5, 15, .75); display: grid; place-items: center; padding: 16px; z-index: 10; }
+  .phone-card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; max-width: 420px; width: 100%; }
+  .phone-card h3 { margin: 0 0 14px; }
+  .phone-card ol { padding-left: 20px; line-height: 1.6; font-size: .9rem; }
+  .phone-card code { overflow-wrap: anywhere; }
+  .phone-card .close { position: absolute; top: 12px; right: 12px; padding: 6px 10px; }
+  .qr { background: #fff; border-radius: 12px; padding: 10px; width: 220px; margin: 0 auto 10px; }
+  .qr svg { display: block; width: 100%; height: auto; }
+  body { padding-top: max(40px, env(safe-area-inset-top)); }
+  @media (max-width: 520px) {
+    body { padding-left: 12px; padding-right: 12px; }
+    h1 { font-size: 1.8rem; }
+    .card { padding: 14px; }
+    .row button { flex: 1 1 auto; }
+  }
   .credit { margin: 28px 0 0; text-align: center; color: var(--muted); font-size: .85rem; letter-spacing: .02em; }
   .credit span { font-weight: 700; background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; color: transparent; }
   .fix { margin-top: 10px; padding: 10px 16px; font-size: .9rem; }
@@ -115,9 +139,32 @@
   </div>
 
   <div class="help">
-    <b>Saved to:</b> {{ download_dir }} &nbsp; <button class="ghost" id="folderBtn" style="padding:6px 12px;font-size:.8rem">Open folder</button><br>
+  {% if phone %}
+    After a download, tap <b>Save to iPhone</b>, then open it from the <b>Files</b> app → Downloads
+    (tap Share → <b>Save Video</b> to put it in Photos).<br>
+    Tip: tap Share → <b>Add to Home Screen</b> to use SamDownloader like an app.
+    Your phone must be on the same Wi-Fi as the computer, with SamDownloader open on it.
+  {% else %}
+    <b>Saved to:</b> {{ download_dir }} &nbsp; <button class="ghost small" id="folderBtn">Open folder</button>
+    <button class="ghost small" id="phoneBtn">📱 Use on iPhone</button><br>
     <b>WhatsApp statuses</b> have no web link. On Android, open
     <code>Internal storage/Android/media/com.whatsapp/WhatsApp/Media/.Statuses</code> after viewing a status, or share it to your PC.
+  {% endif %}
+  </div>
+
+  <div id="phoneBox" class="phone-box" hidden>
+    <div class="phone-card">
+      <button class="ghost close" id="phoneClose" aria-label="Close">✕</button>
+      <h3>Use SamDownloader on your iPhone</h3>
+      <div id="phoneQr" class="qr"></div>
+      <ol>
+        <li>Connect your iPhone to the <b>same Wi-Fi</b> as this computer.</li>
+        <li>Open the <b>Camera</b> and point it at the code, then tap the link.</li>
+        <li>In Safari tap Share → <b>Add to Home Screen</b> to keep it like an app.</li>
+      </ol>
+      <p class="label">Or type this into Safari: <code id="phoneUrl"></code></p>
+      <p class="label">Keep SamDownloader open on this computer while you use it. If Windows asks about the firewall, click <b>Allow</b>.</p>
+    </div>
   </div>
   <p class="credit">Developed by <span>MR SALLU</span></p>
 </div>
@@ -195,7 +242,20 @@ $("pasteBtn").onclick = async () => {
 $("url").addEventListener("keydown", e => { if (e.key === "Enter") fetchInfo(); });
 $("url").addEventListener("paste", () => setTimeout(fetchInfo, 50));
 $("fetchBtn").onclick = fetchInfo;
-$("folderBtn").onclick = () => fetch("/api/open-folder", { method: "POST" });
+const PHONE = {{ "true" if phone else "false" }};  // page opened from a phone over Wi-Fi
+
+if (!PHONE) {
+  $("folderBtn").onclick = () => fetch("/api/open-folder", { method: "POST" });
+  $("phoneBtn").onclick = async () => {
+    const r = await fetch("/api/phone/start", { method: "POST" });
+    const d = await r.json();
+    if (!r.ok) return setStatus(d.error, "err");
+    $("phoneQr").innerHTML = d.qr;
+    $("phoneUrl").textContent = d.url;
+    $("phoneBox").hidden = false;
+  };
+  $("phoneClose").onclick = () => { $("phoneBox").hidden = true; };
+}
 
 // Opening the page as ...?url=<link> looks the link up straight away.
 const startUrl = new URLSearchParams(location.search).get("url");
@@ -268,7 +328,15 @@ async function poll(id) {
   if (j.status === "downloading") setStatus(`Downloading ${j.percent}%  ${j.speed ? "• " + j.speed : ""}  ${j.eta ? "• ETA " + j.eta : ""}`);
   else if (j.status === "processing") setStatus(quality === "mp3" ? "Converting to MP3..." : "Finishing MP4 file...");
   else if (j.status === "done") {
-    setStatus("Done! Saved as " + j.filename, "ok"); $("dlBtn").disabled = false;
+    $("dlBtn").disabled = false;
+    if (PHONE) {
+      setStatus("Ready! Tap Save to iPhone.", "ok");
+      $("fixBtn").textContent = "Save to iPhone";
+      $("fixBtn").onclick = () => { location.href = "/api/file/" + id; };
+      $("fixBtn").hidden = false;
+    } else {
+      setStatus("Done! Saved as " + j.filename, "ok");
+    }
     return;
   } else if (j.status === "error") { setStatus(j.error, "err", j.action); $("dlBtn").disabled = false; return; }
   setTimeout(() => poll(id), 700);

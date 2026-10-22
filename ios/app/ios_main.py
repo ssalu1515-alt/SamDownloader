@@ -42,6 +42,25 @@ def _add_selftest_routes():
                               for code in (solver.lib(), solver.core())),
                        needed_here=samdl_jsc.needs_legacy_scripts())
 
+    @app.app.get("/api/selftest/telegram")
+    def selftest_telegram():
+        # Telegram's AES-IGE through CommonCrypto must match Telethon's reference implementation.
+        import time
+        import pyaes  # noqa: F401 - Telethon's fallback, used as the reference
+        import telethon.crypto.aes as ref
+        import telegram_dl
+        impl = telegram_dl.fast_aes()
+        ref.cryptg = None
+        key, iv, data = os.urandom(32), os.urandom(32), os.urandom(16 * 512)
+        match = bool(impl) and (impl.decrypt_ige(data, key, iv) == ref.AES.decrypt_ige(data, key, iv)
+                                and impl.encrypt_ige(data, key, iv) == ref.AES.encrypt_ige(data, key, iv))
+        big = os.urandom(2 << 20)
+        start = time.time()
+        if impl:
+            impl.decrypt_ige(big, key, iv)
+        return jsonify(match=match, backend=type(impl).__name__, mb_per_s=round(2 / max(time.time() - start, 1e-6), 1),
+                       link=telegram_dl.parse_link("https://t.me/c/123/45"), configured=app.TG.configured())
+
     @app.app.get("/api/selftest/merge")
     def selftest_merge():
         d = app.DOWNLOAD_DIR

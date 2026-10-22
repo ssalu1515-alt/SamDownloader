@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -11,6 +12,11 @@ val keystoreProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// Telegram API key from my.telegram.org (../telegram_api.json, never committed). Without it
+// the app asks for one when signing in to Telegram.
+val telegramKey = rootProject.file("../telegram_api.json").takeIf { it.exists() }
+    ?.let { JsonSlurper().parse(it) as Map<*, *> }.orEmpty()
+
 android {
     namespace = "com.samdownloader.app"
     compileSdk = 35
@@ -19,8 +25,10 @@ android {
         applicationId = "com.samdownloader.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.2.0"
+        buildConfigField("String", "TG_API_ID", "\"${telegramKey["api_id"] ?: ""}\"")
+        buildConfigField("String", "TG_API_HASH", "\"${telegramKey["api_hash"] ?: ""}\"")
     }
 
     signingConfigs {
@@ -61,7 +69,25 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/telegram"))
+}
+
+// telegram.zip: the Telegram engine (../telegram_dl.py + Telethon) for the bundled Python.
+// Needs Python 3.12 on the build machine (-PpythonExe=... to pick one).
+val bundleTelegram by tasks.registering(Exec::class) {
+    val script = rootProject.file("../tools/bundle_telegram.py")
+    val out = layout.buildDirectory.file("generated/telegram/telegram.zip")
+    inputs.files(script, rootProject.file("../telegram_dl.py"), rootProject.file("../telegram_cli.py"))
+    outputs.file(out)
+    val python = (findProperty("pythonExe") as String?)
+        ?: if (System.getProperty("os.name").startsWith("Windows")) "py" else "python3.12"
+    commandLine(listOf(python) + (if (python == "py") listOf("-3.12") else emptyList()) +
+        listOf(script.absolutePath, out.get().asFile.absolutePath))
+}
+tasks.named("preBuild") { dependsOn(bundleTelegram) }
+tasks.matching { it.name.endsWith("Assets") || it.name.startsWith("lint") }.configureEach {
+    if (name != "bundleTelegram") dependsOn(bundleTelegram)
 }
 
 dependencies {
@@ -81,4 +107,5 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("io.coil-kt:coil-video:2.7.0")
+    implementation("com.google.zxing:core:3.5.3") // QR code for Telegram's "Link Desktop Device" sign-in
 }

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import json
 import re
 import secrets
@@ -23,6 +24,8 @@ from werkzeug.serving import make_server
 import qrcode
 import qrcode.image.svg
 import yt_dlp
+
+import telegram_dl
 
 FROZEN = getattr(sys, "frozen", False)
 IS_WINDOWS = sys.platform == "win32"
@@ -49,6 +52,7 @@ COOKIE_FILE = os.path.join(DATA_DIR, "cookies.txt")
 
 app = Flask(__name__, template_folder=os.path.join(RES_DIR, "templates"))
 jobs = {}  # job_id -> dict(status, percent, speed, eta, filename, error)
+TG = telegram_dl.Telegram(DATA_DIR, RES_DIR)  # downloads through the user's Telegram account
 
 VIDEO_QUALITIES = (2160, 1440, 1080, 720, 480, 360)
 DEFAULT_QUALITY = 1080
@@ -146,6 +150,8 @@ def site_for_url(url):
 
 def friendly_error(err, url=""):
     """Returns (message, action). action is e.g. 'login:youtube' when signing in would fix it."""
+    if isinstance(err, telegram_dl.TelegramError):
+        return str(err), err.action
     msg = str(err).replace("ERROR: ", "")
     low = msg.lower()
     site = site_for_url(url)
@@ -157,6 +163,8 @@ def friendly_error(err, url=""):
     if "[drm]" in low or "drm protection" in low or "drm protected" in low:
         return ("This site protects its videos with DRM (copy protection), so they can't be downloaded. "
                 "Netflix, Disney+, Prime Video and Apple Music work this way too."), None
+    if telegram_dl.is_telegram(url) and not TG.signed_in():
+        return TELEGRAM_HIDDEN, "login:telegram"
     if "unsupported url" in low:
         return "This link isn't supported. Make sure you copied the full post/video link.", None
     if any(w in low for w in ("login", "log in", "sign in", "cookies", "private", "rate-limit")):
@@ -312,7 +320,8 @@ def sign_out(site_key):
 
 PHONE_PORT = 8765
 LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online_start", "online_stop",
-                        "save_cookies", "storage_clear"}
+                        "save_cookies", "storage_clear", "telegram_status", "telegram_config", "telegram_qr",
+                        "telegram_phone", "telegram_code", "telegram_password", "telegram_cancel", "telegram_logout"}
 _phone_server = None
 
 
@@ -510,6 +519,16 @@ def info():
     trailer = on(TRAILER_SITES)
     if on(DRM_SITES) and not trailer:
         return jsonify(error=DRM_MESSAGE), 400
+    telegram = telegram_dl.is_telegram(url)
+    if telegram and not telegram_dl.parse_link(url):
+        return jsonify(error=telegram_dl.NOT_A_POST), 400
+    if telegram and TG.signed_in():
+        try:
+            return telegram_info(url)
+        except Exception as e:  # noqa: BLE001
+            msg, action = friendly_error(e, url) if isinstance(e, telegram_dl.TelegramError) else (
+                telegram_dl.friendly(e), None)
+            return jsonify(error=msg, action=action), 400
     spotify = None
     try:
         spotify = spotify_track(url)
@@ -525,8 +544,12 @@ def info():
         msg, action = friendly_error(e, url)
         return jsonify(error=msg, action=action), 400
 
-    if data.get("_type") == "playlist" and data.get("entries"):
-        data = next(e for e in data["entries"] if e)
+    if data and data.get("_type") == "playlist":
+        data = next((e for e in data.get("entries") or [] if e), None)
+    if not data:  # e.g. a Telegram post its website doesn't show
+        if telegram:
+            return jsonify(error=TELEGRAM_HIDDEN, action="login:telegram"), 400
+        return jsonify(error="No video was found at this link."), 400
 
     formats = data.get("formats") or [data]
     top = max((resolution(f) or 0 for f in formats if f.get("vcodec") != "none"), default=0)
@@ -668,17 +691,21 @@ def run_download(job_id, url, quality, save_name=None):
     opts["postprocessor_hooks"] = [post_hook]
 
     try:
-        if IS_IOS:
+        if quality.startswith(("tg:", "tg-mp3:")):
+            path = _telegram_download(job, url, quality)
+        elif IS_IOS:
             path = _ios_download(job, url, opts)
         else:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 data = ydl.extract_info(url, download=True)
-                if data.get("_type") == "playlist" and data.get("entries"):
-                    data = next(e for e in data["entries"] if e)
+                if data and data.get("_type") == "playlist":
+                    data = next((e for e in data.get("entries") or [] if e), None)
+                if not data or not data.get("requested_downloads"):
+                    raise RuntimeError("Nothing was downloaded from this link.")
                 path = data["requested_downloads"][0]["filepath"]
         job.update(status="done", percent=100, filepath=path, filename=os.path.basename(path))
     except Exception as e:  # noqa: BLE001
-        if job.get("cancel"):
+        if job.get("cancel") or isinstance(e, telegram_dl.Cancelled):
             _remove_partial(parts)
             job.update(status="cancelled", percent=0, speed="", eta="")
             return
@@ -695,6 +722,70 @@ def _remove_partial(parts):
                     os.remove(path)
                 except OSError:
                     pass
+
+
+# ------------------------------------------------------------------ telegram
+# Public posts are read from Telegram's website by yt-dlp. Posts it hides ("Please open
+# Telegram to view this post") and private channels need the user's Telegram account:
+# Accounts -> Telegram signs in with a QR code or the phone number (see telegram_dl.py).
+
+TELEGRAM_HIDDEN = ("Telegram only shows this post in the Telegram app (it does this for big videos, sensitive "
+                   "media and private or protected channels). Sign in to Telegram once in Accounts and try again.")
+
+
+def _ffmpeg():
+    path = os.path.join(BIN_DIR, "ffmpeg" + EXE)
+    return path if os.path.isfile(path) else shutil.which("ffmpeg")
+
+
+def telegram_info(url):
+    d = TG.info(url)
+    options, top = [], 0
+    for o in d["options"]:
+        res = min(o["width"] or 0, o["height"] or 0) or (o["height"] or 0)
+        top = max(top, res if d["kind"] == "video" else 0)
+        label = {"video": f"{res}p" if res else "Original", "audio": "Original audio", "photo": "Photo"}.get(
+            d["kind"], f"{o['ext'].upper()} file")
+        options.append({"key": "tg:" + o["key"], "kind": "mp3" if d["kind"] == "audio" else "mp4",
+                        "label": label, "hd": d["kind"] == "video" and res >= 720, "size": o["size"]})
+    if d["kind"] == "video" and not IS_IOS and _ffmpeg():
+        # The smallest copy has the same sound and downloads fastest.
+        options.append({"key": "tg-mp3:" + d["options"][-1]["key"], "kind": "mp3", "label": "MP3 Audio", "hd": False,
+                        "size": int(320_000 / 8 * d["duration"]) if d["duration"] else None})
+    note = {"photo": "This Telegram post is a photo.",
+            "file": f"This Telegram post is a file: {d.get('filename') or d['options'][0]['ext'].upper()}."}.get(d["kind"])
+    return jsonify(
+        download_url=url, note=note, save_name=None, title=d["title"],
+        thumbnail=telegram_dl.thumb_data_url(d["thumbnail"]), duration=d["duration"], uploader=d["uploader"],
+        site="Telegram", max_height=top or None, options=options, default=options[0]["key"],
+    )
+
+
+def _telegram_download(job, url, quality):
+    kind, key = quality.split(":", 1)
+    start = time.time()
+
+    def progress(done, total):
+        speed = done / max(time.time() - start, 0.1)
+        eta = int((total - done) / speed) if total and speed else 0
+        percent = round(min(done * 100 / total, 99.9), 1) if total else 0
+        job.update(status="downloading", percent=max(percent, job.get("percent", 0)),
+                   speed=f"{speed / 1048576:.2f}MiB/s", eta=f"{eta // 60:02d}:{eta % 60:02d}" if eta else "")
+
+    path = TG.download(url, key, DOWNLOAD_DIR, progress, lambda: job.get("cancel"))
+    if kind == "tg-mp3":
+        job.update(status="processing", percent=100, speed="", eta="")
+        out = os.path.splitext(path)[0] + ".mp3"
+        try:
+            subprocess.run([_ffmpeg(), "-y", "-v", "error", "-i", path, "-vn", "-c:a", "libmp3lame", "-b:a", "320k", out],
+                           check=True, capture_output=True,
+                           creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0)
+        except subprocess.CalledProcessError as e:
+            raise RuntimeError("This video has no sound to turn into MP3.") from e
+        finally:
+            os.remove(path)
+        path = out
+    return path
 
 
 def _ios_download(job, url, opts):
@@ -740,6 +831,17 @@ def ios_merge(video, audio, out):
         raise RuntimeError("Couldn't join the video and audio on this iPhone.")
 
 
+@app.errorhandler(Exception)
+def api_crash(e):
+    """Unexpected errors still answer in JSON, so the page shows a message instead of
+    "Unexpected token '<' ... is not valid JSON"."""
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return (jsonify(error=e.description or e.name), e.code) if request.path.startswith("/api/") else e
+    app.logger.exception("Unhandled error on %s", request.path)
+    return jsonify(error=f"Something went wrong ({str(e)[:200] or type(e).__name__}). Please try again."), 500
+
+
 @app.post("/api/download")
 def download():
     body = request.json or {}
@@ -780,10 +882,73 @@ def get_file(job_id):
 
 @app.get("/api/accounts")
 def accounts():
+    tg = TG.status()
     return jsonify(
         can_sign_in=(LOGIN_HANDLER is not None or IS_IOS) and is_local(),
-        accounts=[{"key": k, "name": s["name"], "signed_in": signed_in(k)} for k, s in SITES.items()],
+        telegram_sign_in=is_local(),  # signs in inside the page, so it works in any browser
+        accounts=[{"key": k, "name": s["name"], "signed_in": signed_in(k)} for k, s in SITES.items()]
+        + [{"key": "telegram", "name": "Telegram", "signed_in": tg["signed_in"], "user": tg["name"]}],
     )
+
+
+def _telegram_status(status=None):
+    status = dict(status or TG.status())
+    if status.get("qr_url"):
+        qr = qrcode.make(status["qr_url"], image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2)
+        status["qr"] = qr.to_string(encoding="unicode")
+    return status
+
+
+def _telegram_call(fn, *args):
+    try:
+        status = fn(*args)
+    except Exception as e:  # noqa: BLE001
+        msg = str(e) if isinstance(e, telegram_dl.TelegramError) else telegram_dl.friendly(e)
+        return jsonify({**_telegram_status(), "error": msg}), 400
+    return jsonify(_telegram_status(status))
+
+
+@app.get("/api/telegram/status")
+def telegram_status():
+    return jsonify(_telegram_status())
+
+
+@app.post("/api/telegram/config")
+def telegram_config():
+    body = request.json or {}
+    return _telegram_call(lambda: TG.set_creds(body.get("api_id", ""), body.get("api_hash", "")) or TG.status())
+
+
+@app.post("/api/telegram/qr")
+def telegram_qr():
+    return _telegram_call(TG.start_qr)
+
+
+@app.post("/api/telegram/phone")
+def telegram_phone():
+    return _telegram_call(TG.send_code, (request.json or {}).get("phone", ""))
+
+
+@app.post("/api/telegram/code")
+def telegram_code():
+    return _telegram_call(TG.submit_code, (request.json or {}).get("code", ""))
+
+
+@app.post("/api/telegram/password")
+def telegram_password():
+    return _telegram_call(TG.submit_password, (request.json or {}).get("password", ""))
+
+
+@app.post("/api/telegram/cancel")
+def telegram_cancel():
+    TG.cancel_login()
+    return jsonify(_telegram_status())
+
+
+@app.post("/api/telegram/logout")
+def telegram_logout():
+    TG.logout()
+    return jsonify(_telegram_status())
 
 
 @app.post("/api/login")

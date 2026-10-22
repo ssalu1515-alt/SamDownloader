@@ -24,8 +24,10 @@ if (-not (Test-Path bin\cloudflared.exe)) {
 }
 
 python -m pip install -q -U -r requirements.txt pywebview pyinstaller
+# The Telegram API key (my.telegram.org) is built in when telegram_api.json is present.
+$tgKey = @(); if (Test-Path telegram_api.json) { $tgKey = @("--add-data", "telegram_api.json;.") } else { Write-Warning "telegram_api.json not found - Telegram sign-in will ask for an API key" }
 python -m PyInstaller --noconfirm --clean --windowed --name SamDownloader --icon assets\icon.ico `
-  --add-data "templates;templates" --add-data "assets;assets" `
+  --add-data "templates;templates" --add-data "assets;assets" @tgKey `
   --collect-data yt_dlp_ejs --collect-all webview `
   --distpath dist --workpath build desktop.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }

@@ -14,12 +14,16 @@ bin/
 *.keystore
 keystore.properties
 cookies.txt
+# Telegram API key from my.telegram.org (built into the apps, see README)
+telegram_api.json
 
 # iOS build inputs/outputs (fetched or copied by ios/build_ios.sh)
 ios/Python.xcframework/
 ios/.python-support/
 ios/app_packages/
 ios/app/app.py
+ios/app/telegram_dl.py
+ios/app/telegram_api.json
 ios/app/templates/
 ios/app/assets/
 ios/build/

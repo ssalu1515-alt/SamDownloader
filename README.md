@@ -42,10 +42,27 @@ connections that download a lot), or a video is private, use **Accounts → Sign
 Windows app (YouTube, Instagram, Facebook, TikTok, X), or the Accounts tab on Android.
 Logins are saved only on that device (Windows: `%LOCALAPPDATA%\SamDownloader\cookies.txt`).
 
+### Telegram
+
+Public Telegram posts download without an account. Telegram's website hides many posts
+("Please open Telegram to view this post": big videos, sensitive media, protected or private
+channels), so for those use **Accounts → Telegram → Log in**: scan the QR code with Telegram on
+your phone (Settings → Devices → Link Desktop Device), or enter your phone number and the code
+Telegram sends (plus your two-step password if you set one). Then any post you can open in your
+Telegram app can be downloaded, including private channels you've joined, comments and stories.
+The login is saved only on that device (`telegram.json` next to `cookies.txt`).
+
+The apps need a Telegram API key: create one at **my.telegram.org → API development tools** and
+save it as `telegram_api.json` in the project folder before building
+(`{"api_id": 1234567, "api_hash": "..."}`; it's in `.gitignore`). For the Mac/iPhone builds on
+GitHub, add it as repository secrets `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`. Without a key the
+app asks for one the first time someone logs in to Telegram.
+
 ## Project layout
 
 - `app.py`, `templates/` – download engine + UI (shared by the Windows, Mac and iPhone versions)
 - `desktop.py` – desktop app window (pywebview) and in-app sign-in
+- `telegram_dl.py` – Telegram downloads through the user's account (Telethon), shared by every app; `telegram_cli.py` runs it on Android
 - `bin/` – ffmpeg, QuickJS and cloudflared (for the iPhone link), downloaded by the build scripts
 - `android/` – Android app (Kotlin + Jetpack Compose, youtubedl-android)
 - `tools/smoke_test.py` – end-to-end download test used by the Mac build

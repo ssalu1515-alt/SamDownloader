@@ -39,6 +39,12 @@ curl -fsS "$BASE/api/selftest/ejs" | tee "$OUT/ejs.json" | python3 -c 'import js
 
 curl -fsS "$BASE/api/selftest/legacy" | tee "$OUT/legacy.json" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("older-iPhone solver scripts present:", r["ok"]); sys.exit(0 if r["ok"] else 1)'
 
+echo "== Telegram engine (Telethon + CommonCrypto AES-IGE)"
+curl -fsS "$BASE/api/selftest/telegram" | tee "$OUT/telegram.json" | python3 -c 'import json,sys; r=json.load(sys.stdin); print("telegram:", r); sys.exit(0 if r["match"] else 1)'
+curl -fsS "$BASE/api/telegram/status"; echo
+curl -sS -H 'Content-Type: application/json' -d '{"url":"https://t.me/durov/552"}' "$BASE/api/info" | tee "$OUT/telegram-info.json" | head -c 300; echo
+grep -q 'login:telegram' "$OUT/telegram-info.json"
+
 echo "== AVFoundation merge (H.264 video + AAC audio -> MP4)"
 FF=../bin/ffmpeg
 "$FF" -v error -y -f lavfi -i testsrc=size=640x360:rate=30 -t 4 -c:v libx264 -pix_fmt yuv420p -an "$DOCS/v.mp4"

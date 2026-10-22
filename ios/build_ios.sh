@@ -18,7 +18,9 @@ if [ ! -d Python.xcframework ]; then
 fi
 
 # 2. SamDownloader's Python code (shared with the desktop apps)
-cp ../app.py app/
+cp ../app.py ../telegram_dl.py app/
+rm -f app/telegram_api.json
+if [ -f ../telegram_api.json ]; then cp ../telegram_api.json app/; else echo "telegram_api.json not found - Telegram sign-in will ask for an API key"; fi
 rm -rf app/templates app/assets && cp -R ../templates app/templates
 mkdir -p app/assets && cp ../assets/icon-square.png app/assets/
 
@@ -26,7 +28,8 @@ mkdir -p app/assets && cp ../assets/icon-square.png app/assets/
 #    every package used here has a pure-Python fallback.
 rm -rf app_packages
 python3 -m pip install -q --target app_packages --no-deps \
-  yt-dlp yt-dlp-ejs certifi flask werkzeug jinja2 markupsafe itsdangerous click blinker qrcode
+  yt-dlp yt-dlp-ejs certifi flask werkzeug jinja2 markupsafe itsdangerous click blinker qrcode \
+  telethon pyaes rsa pyasn1
 find app_packages \( -name "*.so" -o -name "*.dylib" \) -delete
 rm -rf app_packages/bin
 # ES2019 copies of the YouTube solver for iOS 13.0-14.4 (needs Node.js for esbuild)

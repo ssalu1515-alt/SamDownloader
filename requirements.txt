@@ -1,3 +1,5 @@
 flask>=3.0
 qrcode>=7.4
-yt-dlp[default]>=2026.8.19
+yt-dlp[default]>=2026.10.21
+telethon>=1.45
+cryptg>=0.5

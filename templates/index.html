@@ -66,6 +66,10 @@
   .phone-card .close { position: absolute; top: 12px; right: 12px; padding: 6px 10px; }
   .qr { background: #fff; border-radius: 12px; padding: 10px; width: 220px; margin: 0 auto 10px; }
   .qr svg { display: block; width: 100%; height: auto; }
+  .phone-card.tg input { display: block; width: 100%; margin: 0 0 10px; }
+  .phone-card.tg input[type=password] { padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); background: #10112a; color: var(--text); font-size: 1rem; outline: none; }
+  .phone-card.tg button:not(.close):not(.small) { width: 100%; }
+  .phone-card.tg .small { margin-top: 10px; }
   body { padding-top: max(40px, env(safe-area-inset-top)); }
   @media (max-width: 520px) {
     body { padding-left: 12px; padding-right: 12px; }
@@ -186,6 +190,48 @@
       <button class="ghost small" id="onlineStop" hidden>Stop the online link</button>
     </div>
   </div>
+
+  <div id="tgBox" class="phone-box" hidden>
+    <div class="phone-card tg">
+      <button class="ghost close" id="tgClose" aria-label="Close">✕</button>
+      <h3>Sign in to Telegram</h3>
+      <div id="tgConfig" hidden>
+        <p class="label">One-time setup: open <b>my.telegram.org</b>, log in, choose <b>API development tools</b>,
+          create an app (any name), then paste its <b>api_id</b> and <b>api_hash</b> here.</p>
+        <input id="tgApiId" type="text" inputmode="numeric" placeholder="api_id (a number)" autocomplete="off">
+        <input id="tgApiHash" type="text" placeholder="api_hash (32 letters and digits)" autocomplete="off">
+        <button id="tgSaveCfg">Continue</button>
+      </div>
+      <div id="tgQrStep" hidden>
+        <div id="tgQr" class="qr"></div>
+        <ol>
+          <li>Open <b>Telegram</b> on your phone.</li>
+          <li>Go to <b>Settings → Devices → Link Desktop Device</b>.</li>
+          <li>Point the phone at this code.</li>
+        </ol>
+        <button class="ghost small" id="tgUsePhone">Sign in with phone number instead</button>
+      </div>
+      <div id="tgPhoneStep" hidden>
+        <p class="label">Your phone number with the country code:</p>
+        <input id="tgPhone" type="text" inputmode="tel" placeholder="+92 300 1234567" autocomplete="tel">
+        <button id="tgSendCode">Send code</button>
+        <button class="ghost small" id="tgUseQr">Use a QR code instead</button>
+      </div>
+      <div id="tgCodeStep" hidden>
+        <p class="label" id="tgCodeHint"></p>
+        <input id="tgCode" type="text" inputmode="numeric" placeholder="Login code" autocomplete="one-time-code">
+        <button id="tgSubmitCode">Sign in</button>
+      </div>
+      <div id="tgPwStep" hidden>
+        <p class="label">This account has two-step verification. Enter your Telegram password. <span id="tgPwHint"></span></p>
+        <input id="tgPw" type="password" placeholder="Telegram password" autocomplete="current-password">
+        <button id="tgSubmitPw">Sign in</button>
+      </div>
+      <p class="status err" id="tgErr"></p>
+      <p class="label">Needed for Telegram posts that only open in the Telegram app, and for private channels you've joined.
+        Your login stays on this device and is only used to download.</p>
+    </div>
+  </div>
   <p class="credit">Developed by <span>MR SALLU</span></p>
 </div>
 
@@ -201,22 +247,33 @@ function setStatus(text, cls = "", action = null) {
   showFix(action);
 }
 
+// Reads a reply as JSON even when the server sent an error page.
+async function readJson(r) {
+  try { return await r.json(); }
+  catch { return { error: r.ok ? "Unexpected reply from SamDownloader. Please try again." : `SamDownloader had a problem (error ${r.status}). Please try again.` }; }
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await readJson(r); d._ok = r.ok; return d;
+}
+
 // ---- accounts / sign-in
-let accounts = [], canSignIn = false, signInPending = null;
+let accounts = [], canSignIn = false, telegramSignIn = false, signInPending = null;
+const usable = a => a.key === "telegram" ? telegramSignIn : canSignIn;
 
 async function loadAccounts() {
   try {
-    const d = await (await fetch("/api/accounts")).json();
-    accounts = d.accounts; canSignIn = d.can_sign_in;
+    const d = await api("/api/accounts");
+    accounts = d.accounts; canSignIn = d.can_sign_in; telegramSignIn = d.telegram_sign_in;
   } catch { return; }
-  $("accountsBox").hidden = !canSignIn;
+  $("accountsBox").hidden = !accounts.some(usable);
   $("accounts").innerHTML = "";
-  for (const a of accounts) {
+  for (const a of accounts.filter(usable)) {
     const row = document.createElement("div"); row.className = "acc";
     row.innerHTML = `<div><div class="name"></div><div class="st"></div></div><button></button>`;
     row.querySelector(".name").textContent = a.name;
     const st = row.querySelector(".st");
-    st.textContent = a.signed_in ? "Signed in" : "Not signed in"; st.classList.toggle("on", a.signed_in);
+    st.textContent = a.signed_in ? (a.user ? "Signed in as " + a.user : "Signed in") : "Not signed in"; st.classList.toggle("on", a.signed_in);
     const b = row.querySelector("button");
     b.textContent = a.signed_in ? "Sign out" : "Sign in";
     if (a.signed_in) b.className = "ghost";
@@ -231,19 +288,74 @@ async function loadAccounts() {
 }
 
 async function signIn(key) {
-  const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ site: key }) });
-  if (!r.ok) return setStatus((await r.json()).error, "err");
+  if (key === "telegram") return openTelegram();
+  const d = await api("/api/login", { site: key });
+  if (!d._ok) return setStatus(d.error, "err");
   signInPending = key;
   setStatus("Sign in using the window that just opened. It closes by itself when you're done.");
 }
 
 async function signOut(key) {
-  await fetch("/api/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ site: key }) });
+  await api(key === "telegram" ? "/api/telegram/logout" : "/api/logout", { site: key });
   loadAccounts();
 }
 
+// ---- Telegram sign-in (QR code from the Telegram app, or phone number + code)
+let tgMode = "qr", tgTimer = null;
+const tgSteps = { config: "tgConfig", qr: "tgQrStep", phone: "tgPhoneStep", code: "tgCodeStep", password: "tgPwStep" };
+
+function tgShow(s) {
+  if (s.signed_in) {
+    closeTelegram(false);
+    setStatus(`Signed in to Telegram${s.name ? " as " + s.name : ""}. Try your link again.`, "ok");
+    return loadAccounts();
+  }
+  const step = !s.configured ? "config" : s.step === "qr" || !s.step ? (s.step || tgMode) : s.step;
+  for (const k in tgSteps) $(tgSteps[k]).hidden = k !== step;
+  if (s.qr) $("tgQr").innerHTML = s.qr;
+  $("tgCodeHint").textContent = (s.hint || "Telegram sent you a login code.") + " Enter it here:";
+  $("tgPwHint").textContent = step === "password" ? (s.hint || "") : "";
+  $("tgErr").textContent = s.error || "";
+  const input = { config: "tgApiId", phone: "tgPhone", code: "tgCode", password: "tgPw" }[step];
+  if (input && document.activeElement !== $(input)) setTimeout(() => $(input).focus(), 50);
+  clearTimeout(tgTimer);  // the QR code changes every 30 seconds, and the phone signs in by itself
+  if (step === "qr" && !$("tgBox").hidden) tgTimer = setTimeout(async () => tgShow(await api("/api/telegram/status")), 2000);
+}
+
+async function tgSend(path, body, btn) {
+  if (btn) btn.disabled = true;
+  try { tgShow(await api(path, body)); } finally { if (btn) btn.disabled = false; }
+}
+
+async function openTelegram(mode) {
+  tgMode = mode || "qr";
+  $("tgBox").hidden = false; $("tgErr").textContent = "";
+  const s = await api("/api/telegram/status");
+  if (s.configured && !s.signed_in && tgMode === "qr" && s.step !== "qr") return tgSend("/api/telegram/qr", {});
+  tgShow(s);
+}
+
+function closeTelegram(cancel = true) {
+  $("tgBox").hidden = true; clearTimeout(tgTimer);
+  if (cancel) api("/api/telegram/cancel", {});
+}
+
+$("tgClose").onclick = () => closeTelegram();
+$("tgUsePhone").onclick = () => { api("/api/telegram/cancel", {}); tgMode = "phone"; tgShow({ configured: true }); };
+$("tgUseQr").onclick = () => openTelegram("qr");
+$("tgSaveCfg").onclick = async () => {
+  const d = await api("/api/telegram/config", { api_id: $("tgApiId").value, api_hash: $("tgApiHash").value });
+  if (!d._ok) return tgShow(d);
+  openTelegram(tgMode);
+};
+$("tgSendCode").onclick = () => tgSend("/api/telegram/phone", { phone: $("tgPhone").value }, $("tgSendCode"));
+$("tgSubmitCode").onclick = () => tgSend("/api/telegram/code", { code: $("tgCode").value }, $("tgSubmitCode"));
+$("tgSubmitPw").onclick = () => tgSend("/api/telegram/password", { password: $("tgPw").value }, $("tgSubmitPw"));
+[["tgApiHash", "tgSaveCfg"], ["tgPhone", "tgSendCode"], ["tgCode", "tgSubmitCode"], ["tgPw", "tgSubmitPw"]].forEach(([i, b]) =>
+  $(i).addEventListener("keydown", e => { if (e.key === "Enter") $(b).click(); }));
+
 function showFix(action) {
-  const site = action && action.startsWith("login:") && canSignIn && accounts.find(a => a.key === action.slice(6));
+  const site = action && action.startsWith("login:") && accounts.find(a => a.key === action.slice(6) && usable(a));
   $("fixBtn").hidden = !site;
   $("shareBtn").hidden = true;
   if (site) {
@@ -290,7 +402,7 @@ if (!PHONE && !IOS) {
   };
   $("phoneBtn").onclick = async () => {
     const r = await fetch("/api/phone/start", { method: "POST" });
-    const d = await r.json();
+    const d = await readJson(r);
     if (!r.ok) return setStatus(d.error, "err");
     showLink(d, false);
   };
@@ -299,7 +411,7 @@ if (!PHONE && !IOS) {
     setStatus("Creating your iPhone link… (up to 30 seconds)");
     try {
       const r = await fetch("/api/online/start", { method: "POST" });
-      const d = await r.json();
+      const d = await readJson(r);
       if (!r.ok) return setStatus(d.error, "err");
       setStatus("");
       showLink(d, true);
@@ -331,7 +443,7 @@ async function fetchInfo() {
   setStatus("Looking up video...");
   try {
     const r = await fetch("/api/info", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
-    const d = await r.json();
+    const d = await readJson(r);
     if (!r.ok) throw Object.assign(new Error(d.error), { action: d.action });
     $("thumb").src = d.thumbnail || ""; $("thumb").hidden = !d.thumbnail;
     $("title").textContent = d.title;
@@ -378,15 +490,16 @@ $("dlBtn").onclick = async () => {
   setStatus("Starting download...");
   try {
     const r = await fetch("/api/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, quality, save_name: saveName }) });
-    const d = await r.json();
+    const d = await readJson(r);
     if (!r.ok) throw new Error(d.error);
     poll(d.job_id);
   } catch (e) { setStatus(e.message, "err"); $("dlBtn").disabled = false; }
 };
 
 async function poll(id) {
-  const r = await fetch("/api/progress/" + id);
-  const j = await r.json();
+  let j;
+  try { j = await (await fetch("/api/progress/" + id)).json(); }
+  catch { setTimeout(() => poll(id), 1500); return; }  // a missed update; keep going
   $("bar").style.width = (j.percent || 0) + "%";
   if (j.status === "downloading") setStatus(`Downloading ${j.percent}%  ${j.speed ? "• " + j.speed : ""}  ${j.eta ? "• ETA " + j.eta : ""}`);
   else if (j.status === "processing") setStatus(quality === "mp3" && !IOS ? "Converting to MP3..." : "Finishing MP4 file...");

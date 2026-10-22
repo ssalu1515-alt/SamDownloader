@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -40,6 +41,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -75,14 +87,17 @@ class MainViewModel : ViewModel() {
     var details by mutableStateOf<VideoDetails?>(null)
     var loading by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
+    var errorAction by mutableStateOf<String?>(null)
     var quality by mutableStateOf("best")
     var tab by mutableIntStateOf(0)
+    var telegramLogin by mutableStateOf(false)
 
     fun fetch(ctx: Context) {
         val link = extractUrl(url) ?: run { error = "Please paste a video link first."; return }
         url = link
         details = null
         error = null
+        errorAction = null
         loading = true
         Engine.clearResult()
         viewModelScope.launch {
@@ -90,6 +105,7 @@ class MainViewModel : ViewModel() {
                 details = Engine.details(ctx, link).also { quality = it.defaultKey }
             } catch (e: Exception) {
                 error = Engine.friendlyError(e)
+                errorAction = (e as? UserFacingException)?.action
             } finally {
                 loading = false
             }
@@ -128,6 +144,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppRoot(vm: MainViewModel) {
+    val ctx = LocalContext.current
     var loginSite by remember { mutableStateOf<Cookies.Site?>(null) }
 
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
@@ -142,6 +159,13 @@ private fun AppRoot(vm: MainViewModel) {
     loginSite?.let { site ->
         LoginScreen(site) { loginSite = null }
         return
+    }
+    if (vm.telegramLogin) {
+        TelegramLoginDialog(onClose = { vm.telegramLogin = false }) {
+            // Logged in: retry the link that needed it.
+            vm.telegramLogin = false
+            if (vm.errorAction == Telegram.LOGIN_ACTION) { vm.tab = 0; vm.fetch(ctx) }
+        }
     }
 
     Scaffold(
@@ -169,7 +193,7 @@ private fun AppRoot(vm: MainViewModel) {
             when (vm.tab) {
                 0 -> DownloadScreen(vm)
                 1 -> StatusScreen()
-                else -> AccountsScreen(onLogin = { loginSite = it })
+                else -> AccountsScreen(onLogin = { loginSite = it }, onTelegram = { vm.telegramLogin = true })
             }
         }
     }
@@ -192,7 +216,7 @@ private fun DownloadScreen(vm: MainViewModel) {
         Header()
 
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("YouTube", "Instagram", "Facebook", "TikTok", "Snapchat", "LinkedIn", "X", "Pinterest", "Reddit", "Vimeo", "+1800 more")
+            listOf("YouTube", "Instagram", "Facebook", "TikTok", "Snapchat", "LinkedIn", "X", "Pinterest", "Reddit", "Vimeo", "Telegram", "+1800 more")
                 .forEach { Chip(it) }
         }
 
@@ -225,6 +249,9 @@ private fun DownloadScreen(vm: MainViewModel) {
                 }
                 initError?.let { Text(it, color = Err) }
                 vm.error?.let { Text(it, color = Err) }
+                if (vm.errorAction == Telegram.LOGIN_ACTION) {
+                    GradientButton("Log in to Telegram", Modifier.fillMaxWidth()) { vm.telegramLogin = true }
+                }
 
                 vm.details?.let { d -> VideoCard(vm, d, dl) }
             }
@@ -274,7 +301,7 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
         }
 
         // MP4 Video / MP3 Audio switch, then the qualities for that type.
-        val kind = if (vm.quality == "mp3") "mp3" else "mp4"
+        val kind = d.options.firstOrNull { it.key == vm.quality }?.kind ?: "mp4"
         Row(
             Modifier.clip(RoundedCornerShape(10.dp)).background(Bg).padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -284,9 +311,10 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
                 Box(
                     Modifier.clip(RoundedCornerShape(8.dp))
                         .background(if (selected) Gradient else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
-                        .clickable(enabled = !dl.running) {
+                        .clickable(enabled = !dl.running && d.options.any { it.kind == k }) {
                             if (k != kind) {
-                                vm.quality = if (k == "mp3") "mp3" else d.defaultKey
+                                vm.quality = d.options.firstOrNull { it.kind == k && it.key == d.defaultKey }?.key
+                                    ?: d.options.first { it.kind == k }.key
                                 Engine.clearResult()
                             }
                         }
@@ -326,7 +354,7 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
                     color = Accent2, trackColor = Line,
                 )
                 Text(
-                    if (dl.phase == Phase.PROCESSING) (if (vm.quality == "mp3") "Converting to MP3..." else "Finishing MP4 file...")
+                    if (dl.phase == Phase.PROCESSING) (if (kind == "mp3") "Converting to MP3..." else "Finishing file...")
                     else "Downloading ${dl.percent.toInt()}%" + if (dl.etaSeconds > 0) " • ${formatDuration(dl.etaSeconds.toInt())} left" else "",
                     color = Muted, fontSize = 13.sp,
                 )
@@ -460,8 +488,11 @@ private fun StatusTile(item: Statuses.Item, saved: Boolean, onSave: () -> Unit) 
 // ---------------------------------------------------------------- Accounts tab
 
 @Composable
-private fun AccountsScreen(onLogin: (Cookies.Site) -> Unit) {
+private fun AccountsScreen(onLogin: (Cookies.Site) -> Unit, onTelegram: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
+    val tg by Telegram.status.collectAsStateWithLifecycle()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -472,7 +503,22 @@ private fun AccountsScreen(onLogin: (Cookies.Site) -> Unit) {
                 "Your login stays on this phone and is only used to download.",
             color = Muted, fontSize = 13.sp,
         )
-        key(refresh) {
+        key(refresh, tg) {
+            val tgIn = Telegram.signedIn(ctx)
+            Card(colors = CardDefaults.cardColors(containerColor = CardBg)) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Telegram", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (tgIn) "Logged in" + (tg.name.takeIf { it.isNotEmpty() }?.let { " as $it" } ?: "")
+                            else "For posts that only open in the Telegram app, and private channels",
+                            color = if (tgIn) Ok else Muted, fontSize = 13.sp,
+                        )
+                    }
+                    if (tgIn) OutlinedButton(onClick = { scope.launch { Telegram.logout(ctx); refresh++ } }) { Text("Log out") }
+                    else GradientButton("Log in", onClick = onTelegram)
+                }
+            }
             Cookies.sites.forEach { site ->
                 val loggedIn = Cookies.isLoggedIn(site)
                 Card(colors = CardDefaults.cardColors(containerColor = CardBg)) {
@@ -488,6 +534,115 @@ private fun AccountsScreen(onLogin: (Cookies.Site) -> Unit) {
             }
         }
     }
+}
+
+/** Telegram sign-in: phone number, the code Telegram sends, then the two-step password if set.
+ *  A QR code is offered for people with Telegram on another device. */
+@Composable
+private fun TelegramLoginDialog(onClose: () -> Unit, onSignedIn: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val s by Telegram.status.collectAsStateWithLifecycle()
+    var mode by remember { mutableStateOf("phone") }
+    var busy by remember { mutableStateOf(false) }
+    var phone by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var apiId by remember { mutableStateOf("") }
+    var apiHash by remember { mutableStateOf("") }
+
+    fun run(cmd: String, args: Map<String, Any?> = emptyMap()) = scope.launch {
+        busy = true
+        val r = Telegram.login(ctx, cmd, args)
+        busy = false
+        if (r.signedIn) onSignedIn()
+    }
+    LaunchedEffect(Unit) { busy = true; Telegram.login(ctx, "status"); busy = false }
+    val step = when {
+        !s.configured -> "config"
+        s.step != null && s.step != "qr" -> s.step!!
+        else -> s.step ?: mode
+    }
+    // The QR code changes every 30 seconds, and signs in by itself once scanned.
+    LaunchedEffect(step) {
+        while (step == "qr") {
+            delay(2000)
+            if (Telegram.login(ctx, "status").signedIn) onSignedIn()
+        }
+    }
+    val close = { scope.launch { Telegram.login(ctx, "cancel") }; onClose() }
+
+    Dialog(onDismissRequest = { close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = CardBg), shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+        ) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Log in to Telegram", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { close() }) { Icon(Icons.Default.Clear, "Close") }
+                }
+                when (step) {
+                    "config" -> {
+                        Text("One-time setup: open my.telegram.org, log in, choose API development tools, create an app " +
+                            "(any name), then paste its api_id and api_hash here.", color = Muted, fontSize = 13.sp)
+                        OutlinedTextField(apiId, { apiId = it }, Modifier.fillMaxWidth(), label = { Text("api_id") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        OutlinedTextField(apiHash, { apiHash = it }, Modifier.fillMaxWidth(), label = { Text("api_hash") }, singleLine = true)
+                        GradientButton("Continue", Modifier.fillMaxWidth(), enabled = !busy) {
+                            run("config", mapOf("api_id" to apiId, "api_hash" to apiHash))
+                        }
+                    }
+                    "qr" -> {
+                        s.qrUrl?.let { url ->
+                            val bmp = remember(url) { qrBitmap(url) }
+                            Image(bmp.asImageBitmap(), "QR code", Modifier.size(220.dp).align(Alignment.CenterHorizontally)
+                                .clip(RoundedCornerShape(12.dp)).background(Color.White).padding(8.dp))
+                        } ?: LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = Line)
+                        Text("1. Open Telegram on your other phone or computer.\n2. Go to Settings → Devices → Link Desktop Device.\n" +
+                            "3. Point it at this code.", color = Muted, fontSize = 14.sp)
+                        TextButton(onClick = { scope.launch { Telegram.login(ctx, "cancel") }; mode = "phone" }) {
+                            Text("Use phone number instead", color = Accent)
+                        }
+                    }
+                    "code" -> {
+                        Text((s.hint ?: "Telegram sent you a login code.") + " Enter it here:", color = Muted, fontSize = 13.sp)
+                        OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth(), label = { Text("Login code") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        GradientButton("Log in", Modifier.fillMaxWidth(), enabled = !busy) { run("code", mapOf("code" to code)) }
+                    }
+                    "password" -> {
+                        Text("This account has two-step verification. Enter your Telegram password. ${s.hint.orEmpty()}",
+                            color = Muted, fontSize = 13.sp)
+                        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Telegram password") },
+                            singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                        GradientButton("Log in", Modifier.fillMaxWidth(), enabled = !busy) { run("password", mapOf("password" to password)) }
+                    }
+                    else -> {
+                        Text("Your phone number with the country code:", color = Muted, fontSize = 13.sp)
+                        OutlinedTextField(phone, { phone = it }, Modifier.fillMaxWidth(), placeholder = { Text("+92 300 1234567") },
+                            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                        GradientButton("Send code", Modifier.fillMaxWidth(), enabled = !busy) { run("phone", mapOf("phone" to phone)) }
+                        TextButton(onClick = { mode = "qr"; run("qr") }) { Text("Telegram on another device? Use a QR code", color = Accent) }
+                    }
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = Line)
+                s.error?.let { Text(it, color = Err, fontSize = 14.sp) }
+                Text("Needed for Telegram posts that only open in the Telegram app, and for private channels you've joined. " +
+                    "Your login stays on this phone and is only used to download.", color = Muted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+private fun qrBitmap(text: String, size: Int = 480): Bitmap {
+    val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.MARGIN to 1))
+    val px = IntArray(size * size) { if (m[it % size, it / size]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+    return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
 }
 
 @SuppressLint("SetJavaScriptEnabled")

@@ -30,6 +30,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Telegram API key (repository secrets TELEGRAM_API_ID / TELEGRAM_API_HASH)
+        env:
+          TG_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TG_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [ -n "$TG_ID" ] && [ -n "$TG_HASH" ]; then
+            printf '{"api_id": %s, "api_hash": "%s"}' "$TG_ID" "$TG_HASH" > telegram_api.json
+          else
+            echo "::warning::No Telegram API key secrets - Telegram sign-in will ask for one"
+          fi
+
       - name: Build app and disk image
         run: bash build_mac.sh
 

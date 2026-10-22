@@ -38,8 +38,8 @@ data class VideoDetails(
     val saveName: String? = null,
 )
 
-/** A message meant for the user as-is (no friendlyError rewriting). */
-class UserFacingException(message: String) : Exception(message)
+/** A message meant for the user as-is (no friendlyError rewriting); action is e.g. "login:telegram". */
+class UserFacingException(message: String, val action: String? = null) : Exception(message)
 
 enum class Phase { IDLE, DOWNLOADING, PROCESSING, DONE, ERROR }
 
@@ -171,6 +171,7 @@ object Engine {
         if (on(drmSites) && !trailer) throw UserFacingException(DRM_MESSAGE)
         val cookies = Cookies.export(ctx)
         ready.first { it }
+        if (Telegram.isLink(url)) return telegramDetails(ctx, url, cookies)
         return withContext(Dispatchers.IO) {
             val spotify = Spotify.track(url)
             val netflix = if (trailer) {
@@ -207,6 +208,33 @@ object Engine {
                 } else null,
             )
         }
+    }
+
+    /**
+     * Telegram: logged in, through the user's account (any post they can see); otherwise
+     * yt-dlp reads Telegram's website, which hides many posts.
+     */
+    private suspend fun telegramDetails(ctx: Context, url: String, cookies: File?): VideoDetails {
+        if (!Telegram.isPost(url)) throw UserFacingException(Telegram.NOT_A_POST)
+        if (Telegram.signedIn(ctx)) {
+            try {
+                return Telegram.details(ctx, url)
+            } catch (e: Telegram.Error) {
+                throw UserFacingException(e.message.orEmpty(), e.action)
+            }
+        }
+        val v = withContext(Dispatchers.IO) { runCatching { YoutubeDL.getInstance().getInfo(baseRequest(url, cookies)) }.getOrNull() }
+        if (v == null || (v.formats.isNullOrEmpty() && v.url.isNullOrEmpty())) {
+            throw UserFacingException(Telegram.HIDDEN_MESSAGE, Telegram.LOGIN_ACTION)
+        }
+        val (options, top) = buildOptions(v.formats.orEmpty(), v.duration)
+        val mp4 = options.filter { it.kind == "mp4" }
+        return VideoDetails(
+            title = v.title ?: "Telegram video", thumbnail = v.thumbnail, duration = v.duration,
+            uploader = v.uploader.orEmpty(), site = "Telegram", maxResolution = top, options = options,
+            defaultKey = (mp4.firstOrNull { it.label == "${DEFAULT_QUALITY}p" } ?: mp4.firstOrNull())?.key ?: "mp3",
+            downloadUrl = url,
+        )
     }
 
     // Streaming services whose catalogue is DRM-protected. Without this check yt-dlp's
@@ -259,6 +287,17 @@ object Engine {
             ready.first { it }
             val dir = File(app.cacheDir, "downloads").apply { deleteRecursively(); mkdirs() }
             try {
+                if (quality.startsWith("tg:") || quality.startsWith("tg-mp3:")) {
+                    var file = telegramDownload(app, url, quality.substringAfter(":"), dir)
+                    if (quality.startsWith("tg-mp3:")) {
+                        download.update { it.copy(phase = Phase.PROCESSING, percent = 100f) }
+                        file = toMp3(app, file)
+                    }
+                    download.update { it.copy(phase = Phase.PROCESSING, percent = 100f) }
+                    val saved = MediaSaver.save(app, file.name) { file.inputStream() }
+                    download.value = DownloadState(Phase.DONE, title, 100f, saved = saved)
+                    return@launch
+                }
                 val req = baseRequest(url, cookies).apply {
                     addOption("--no-mtime")
                     val base = saveName?.replace(Regex("""[\\/:*?"<>|]+"""), " ")?.trim()?.take(100)?.replace("%", "%%")
@@ -301,6 +340,9 @@ object Engine {
                 download.value = DownloadState(Phase.DONE, title, 100f, saved = saved)
             } catch (e: YoutubeDL.CanceledException) {
                 download.value = DownloadState()
+            } catch (e: Telegram.Error) {
+                download.value = if (e.cancelled || download.value.phase == Phase.IDLE) DownloadState()
+                else DownloadState(Phase.ERROR, title, error = e.message)
             } catch (e: Exception) {
                 download.value = if (download.value.phase == Phase.IDLE) DownloadState()
                 else DownloadState(Phase.ERROR, title, error = friendlyError(e))
@@ -313,6 +355,42 @@ object Engine {
     fun cancel() {
         download.value = DownloadState()
         YoutubeDL.getInstance().destroyProcessById(PROCESS_ID)
+        Telegram.abortDownloads()
+    }
+
+    private suspend fun telegramDownload(ctx: Context, url: String, key: String, dir: File): File {
+        val start = System.currentTimeMillis()
+        return Telegram.download(ctx, url, key, dir) { done, total ->
+            val seconds = (System.currentTimeMillis() - start) / 1000.0
+            val speed = if (seconds > 0) done / seconds else 0.0
+            download.update {
+                it.copy(
+                    phase = Phase.DOWNLOADING,
+                    percent = maxOf(it.percent, if (total > 0) minOf(done * 100f / total, 99.9f) else 0f),
+                    etaSeconds = if (speed > 0 && total > done) ((total - done) / speed).toLong() else 0,
+                )
+            }
+        }
+    }
+
+    /** MP3 from a downloaded video, with the FFmpeg that youtubedl-android bundles. */
+    private fun toMp3(ctx: Context, video: File): File {
+        val out = File(video.parentFile, video.nameWithoutExtension + ".mp3")
+        val ff = File(ctx.noBackupFilesDir, "youtubedl-android/packages/ffmpeg/usr/lib")
+        val py = File(ctx.noBackupFilesDir, "youtubedl-android/packages/python/usr/lib")
+        val pb = ProcessBuilder(
+            File(ctx.applicationInfo.nativeLibraryDir, "libffmpeg.so").absolutePath,
+            "-y", "-v", "error", "-i", video.absolutePath, "-vn", "-c:a", "libmp3lame", "-b:a", "320k", out.absolutePath,
+        ).redirectErrorStream(true)
+        pb.environment()["LD_LIBRARY_PATH"] = "$ff:$py"
+        val p = pb.start()
+        val log = p.inputStream.bufferedReader().readText()
+        video.delete()
+        if (p.waitFor() != 0 || !out.exists()) {
+            throw UserFacingException(if ("does not contain any stream" in log || "matches no streams" in log)
+                "This video has no sound to turn into MP3." else "Couldn't make the MP3 file.")
+        }
+        return out
     }
 
     fun clearResult() {

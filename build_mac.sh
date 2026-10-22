@@ -26,9 +26,12 @@ if [ ! -x bin/cloudflared ]; then
   chmod +x bin/cloudflared
 fi
 
+# The Telegram API key (my.telegram.org) is built in when telegram_api.json is present.
+TG_KEY=()
+[ -f telegram_api.json ] && TG_KEY=(--add-data "telegram_api.json:.") || echo "telegram_api.json not found - Telegram sign-in will ask for an API key"
 python3 -m PyInstaller --noconfirm --clean --windowed --name SamDownloader --icon assets/icon.icns \
   --osx-bundle-identifier com.samdownloader.app \
-  --add-data "templates:templates" --add-data "assets:assets" --add-binary "bin:bin" \
+  --add-data "templates:templates" --add-data "assets:assets" --add-binary "bin:bin" ${TG_KEY[@]+"${TG_KEY[@]}"} \
   --collect-data yt_dlp_ejs --collect-all webview \
   --distpath dist --workpath build desktop.py
 

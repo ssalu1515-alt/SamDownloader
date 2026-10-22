@@ -108,6 +108,19 @@
   .tabbar svg { width: 24px; height: 24px; margin-bottom: 3px; fill: currentColor; }
   .tabbar button.on { color: #fff; }
   .tabbar button.on svg { fill: var(--accent); }
+  .sheet { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(5, 5, 15, .8); z-index: 10;
+    display: flex; align-items: flex-end; justify-content: center; }
+  .sheet .card { width: 100%; max-width: 640px; border-radius: 16px 16px 0 0; max-height: 92%; overflow-y: auto;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  .sheet input { width: 100%; font-size: 16px; padding: 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: transparent; color: var(--text); outline: none; -webkit-appearance: none; }
+  .sheet input:focus { border-color: var(--accent); }
+  .sheet .qr { background: #fff; border-radius: 12px; padding: 10px; width: 220px; margin: 0 auto; }
+  .sheet .qr svg { display: block; width: 100%; height: auto; }
+  .sheet ol { margin: 0; padding-left: 20px; line-height: 1.6; }
+  .sheet-head { display: flex; align-items: center; }
+  .sheet-head h2 { flex: 1 1 auto; }
+  .linkbtn { background: none; border: 0; color: var(--accent); font-size: 14px; padding: 6px 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -187,6 +200,45 @@
   <div class="ok small" id="accountMsg" hidden></div>
 </section>
 
+<!-- Telegram sign-in: phone number + code (or a QR code scanned with Telegram on another device) -->
+<div class="sheet" id="tgSheet" hidden>
+  <div class="card">
+    <div class="sheet-head"><h2>Log in to Telegram</h2><button class="btn outline sm" id="tgClose">Close</button></div>
+    <div id="tgConfig" hidden>
+      <div class="muted small">One-time setup: open <b>my.telegram.org</b> in Safari, log in, choose <b>API development tools</b>,
+        create an app (any name), then paste its <b>api_id</b> and <b>api_hash</b> here.</div>
+      <input id="tgApiId" type="text" inputmode="numeric" placeholder="api_id (a number)" autocomplete="off" style="margin-top:12px">
+      <input id="tgApiHash" type="text" placeholder="api_hash" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:10px">
+      <button class="btn full" id="tgSaveCfg" style="margin-top:12px">Continue</button>
+    </div>
+    <div id="tgPhoneStep" hidden>
+      <div class="muted small">Your phone number with the country code:</div>
+      <input id="tgPhone" type="tel" placeholder="+92 300 1234567" autocomplete="tel" style="margin-top:10px">
+      <button class="btn full" id="tgSendCode" style="margin-top:12px">Send code</button>
+      <button class="linkbtn" id="tgUseQr" style="margin-top:6px">Telegram on another device? Use a QR code</button>
+    </div>
+    <div id="tgCodeStep" hidden>
+      <div class="muted small" id="tgCodeHint"></div>
+      <input id="tgCode" type="text" inputmode="numeric" placeholder="Login code" autocomplete="one-time-code" style="margin-top:10px">
+      <button class="btn full" id="tgSubmitCode" style="margin-top:12px">Log in</button>
+    </div>
+    <div id="tgPwStep" hidden>
+      <div class="muted small">This account has two-step verification. Enter your Telegram password. <span id="tgPwHint"></span></div>
+      <input id="tgPw" type="password" placeholder="Telegram password" autocomplete="current-password" style="margin-top:10px">
+      <button class="btn full" id="tgSubmitPw" style="margin-top:12px">Log in</button>
+    </div>
+    <div id="tgQrStep" hidden>
+      <div class="qr" id="tgQr"></div>
+      <ol class="small" style="margin-top:12px"><li>Open Telegram on your other phone or computer.</li>
+        <li>Go to <b>Settings → Devices → Link Desktop Device</b>.</li><li>Point it at this code.</li></ol>
+      <button class="linkbtn" id="tgUsePhone">Use phone number instead</button>
+    </div>
+    <div class="err small" id="tgErr" hidden></div>
+    <div class="muted tiny">Needed for Telegram posts that only open in the Telegram app, and for private channels you've joined.
+      Your login stays on this iPhone and is only used to download.</div>
+  </div>
+</div>
+
 <!-- ============================================================ Settings -->
 <section class="screen" id="tab-settings" hidden>
   <h2>Settings</h2>
@@ -222,7 +274,7 @@
   <div class="group-title">About</div>
   <div class="group">
     <div class="item"><span class="label">Version</span><span class="muted" id="appVersion">1.0</span></div>
-    <div class="item"><span class="label">Works with<small>YouTube, Instagram, Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo and 1800+ more sites (powered by yt-dlp).</small></span></div>
+    <div class="item"><span class="label">Works with<small>YouTube, Instagram, Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo, Telegram and 1800+ more sites (powered by yt-dlp).</small></span></div>
     <div class="item"><span class="label">Not possible on iPhone<small>Copy-protected films and music (Netflix, Disney+, Spotify) and WhatsApp statuses, which iPhone apps can't read.</small></span></div>
   </div>
   <div class="credit">Developed by <b>MR SALLU</b></div>
@@ -411,14 +463,15 @@ function finish(p) {
   }
 }
 
+function siteName(site) { return site === "telegram" ? "Telegram" : SITES[site].name; }
 function offerLogin(site) {
-  if (!SITES[site]) return;
-  $("fixBtn").textContent = "Log in to " + SITES[site].name;
+  if (!SITES[site] && site !== "telegram") return;
+  $("fixBtn").textContent = "Log in to " + siteName(site);
   $("fixBtn").onclick = function () { signIn(site); };
   if ($("video").hidden) {  // lookup failed: show the button under the error
     $("lookupError").appendChild(document.createElement("br"));
     var b = document.createElement("button"); b.className = "btn sm"; b.style.marginTop = "8px";
-    b.textContent = "Log in to " + SITES[site].name; b.onclick = function () { signIn(site); };
+    b.textContent = "Log in to " + siteName(site); b.onclick = function () { signIn(site); };
     $("lookupError").appendChild(b);
   } else {
     $("fixBtn").hidden = false;
@@ -472,7 +525,7 @@ function loadAccounts() {
       var who = document.createElement("div"); who.className = "who";
       var name = document.createElement("b"); name.textContent = a.name;
       var st = document.createElement("span"); st.className = "small " + (a.signed_in ? "ok" : "muted");
-      st.textContent = a.signed_in ? "Logged in" : "Not logged in";
+      st.textContent = a.signed_in ? (a.user ? "Logged in as " + a.user : "Logged in") : "Not logged in";
       who.appendChild(name); who.appendChild(st);
       var b = document.createElement("button"); b.className = "btn sm" + (a.signed_in ? " outline" : "");
       b.textContent = a.signed_in ? "Log out" : "Log in";
@@ -482,10 +535,12 @@ function loadAccounts() {
   });
 }
 function signIn(key) {
+  if (key === "telegram") { openTelegram("phone"); return; }
   var s = SITES[key]; pendingLogin = key;
   native({ action: "login", site: key, name: s.name, url: s.login, domain: s.domain, session: s.session });
 }
 function signOut(key) {
+  if (key === "telegram") { api("/api/telegram/logout", {}).then(loadAccounts); return; }
   native({ action: "logout", site: key, domain: SITES[key].domain });
   api("/api/logout", { site: key }).then(loadAccounts);
 }
@@ -496,6 +551,62 @@ window.samdlSignedIn = function (key) {
   loadAccounts();
   if (details && !$("video").hidden) resetResult();
 };
+
+// ------------------------------------------------------------ Telegram sign-in
+var tgMode = "phone", tgTimer = null;
+var TG_STEPS = { config: "tgConfig", qr: "tgQrStep", phone: "tgPhoneStep", code: "tgCodeStep", password: "tgPwStep" };
+
+function tgShow(s) {
+  if (s.signed_in) {
+    closeTelegram(false);
+    $("accountMsg").textContent = "Logged in to Telegram" + (s.name ? " as " + s.name : "") + ". Try your link again.";
+    $("accountMsg").hidden = false;
+    setTimeout(function () { $("accountMsg").hidden = true; }, 5000);
+    loadAccounts();
+    if (!details && $("url").value && !$("lookupError").hidden) fetchInfo();  // retry the link that needed it
+    return;
+  }
+  var step = !s.configured ? "config" : (!s.step || s.step === "qr") ? (s.step || tgMode) : s.step;
+  for (var k in TG_STEPS) $(TG_STEPS[k]).hidden = k !== step;
+  if (s.qr) $("tgQr").innerHTML = s.qr;
+  $("tgCodeHint").textContent = (s.hint || "Telegram sent you a login code.") + " Enter it here:";
+  $("tgPwHint").textContent = step === "password" ? (s.hint || "") : "";
+  $("tgErr").textContent = s.error || ""; $("tgErr").hidden = !s.error;
+  clearTimeout(tgTimer);  // the QR code changes every 30 seconds, and signs in by itself
+  if (step === "qr" && !$("tgSheet").hidden) tgTimer = setTimeout(function () { api("/api/telegram/status").then(tgShow); }, 2000);
+}
+function tgSend(path, body, btn) {
+  if (btn) btn.disabled = true;
+  return api(path, body).then(tgShow, function () { tgShow({ configured: true, error: "SamDownloader's engine isn't answering." }); })
+    .then(function () { if (btn) btn.disabled = false; });
+}
+function openTelegram(mode) {
+  tgMode = mode || "phone";
+  $("tgSheet").hidden = false; $("tgErr").hidden = true;
+  api("/api/telegram/status").then(function (s) {
+    if (s.configured && !s.signed_in && tgMode === "qr" && s.step !== "qr") return tgSend("/api/telegram/qr", {});
+    tgShow(s);
+  });
+}
+function closeTelegram(cancel) {
+  $("tgSheet").hidden = true; clearTimeout(tgTimer);
+  if (cancel !== false) api("/api/telegram/cancel", {});
+}
+$("tgClose").onclick = function () { closeTelegram(); };
+$("tgUseQr").onclick = function () { openTelegram("qr"); };
+$("tgUsePhone").onclick = function () { api("/api/telegram/cancel", {}); tgMode = "phone"; tgShow({ configured: true }); };
+$("tgSaveCfg").onclick = function () {
+  api("/api/telegram/config", { api_id: $("tgApiId").value, api_hash: $("tgApiHash").value }).then(function (d) {
+    if (!d._ok) return tgShow(d);
+    openTelegram(tgMode);
+  });
+};
+$("tgSendCode").onclick = function () { tgSend("/api/telegram/phone", { phone: $("tgPhone").value }, $("tgSendCode")); };
+$("tgSubmitCode").onclick = function () { tgSend("/api/telegram/code", { code: $("tgCode").value }, $("tgSubmitCode")); };
+$("tgSubmitPw").onclick = function () { tgSend("/api/telegram/password", { password: $("tgPw").value }, $("tgSubmitPw")); };
+[["tgApiHash", "tgSaveCfg"], ["tgPhone", "tgSendCode"], ["tgCode", "tgSubmitCode"], ["tgPw", "tgSubmitPw"]].forEach(function (p) {
+  $(p[0]).addEventListener("keydown", function (e) { if (e.key === "Enter") { $(p[0]).blur(); $(p[1]).click(); } });
+});
 
 // ------------------------------------------------------------ settings tab
 function bindSetting(id, key, isCheck) {

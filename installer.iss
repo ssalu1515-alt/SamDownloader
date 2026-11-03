@@ -1,8 +1,8 @@
 [Setup]
 AppName=SamDownloader
-AppVersion=1.2.0
-AppPublisher=MR SALLU
-AppCopyright=Developed by MR SALLU
+AppVersion=1.2.1
+AppPublisher=SA Brothers
+AppCopyright=Developed by SA Brothers
 DefaultDirName={autopf}\SamDownloader
 DefaultGroupName=SamDownloader
 PrivilegesRequired=lowest

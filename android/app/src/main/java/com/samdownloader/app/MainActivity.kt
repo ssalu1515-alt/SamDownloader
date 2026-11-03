@@ -272,7 +272,7 @@ private fun Credit() {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
         Text("Developed by ", color = Muted, fontSize = 13.sp)
         Text(
-            "MR SALLU", fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            "SA Brothers", fontSize = 13.sp, fontWeight = FontWeight.Bold,
             style = LocalTextStyle.current.copy(brush = Gradient),
         )
     }

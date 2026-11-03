@@ -18,9 +18,9 @@ jobs:
   ios:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.12"
 
@@ -35,7 +35,7 @@ jobs:
             echo "::warning::No Telegram API key secrets - Telegram sign-in will ask for one"
           fi
 
-      - uses: actions/setup-node@v4  # esbuild/acorn for the older-iPhone solver scripts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0; esbuild/acorn for the older-iPhone solver scripts
         with:
           node-version: "22"
 
@@ -44,9 +44,11 @@ jobs:
           brew install xcodegen
           python -m pip install -q "yt-dlp[default]"
           mkdir -p bin
-          for tool in ffmpeg ffprobe; do   # only used to create test media
-            curl -fsSL "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/${tool}-darwin-arm64.gz" | gunzip > "bin/$tool"
-          done
+          # only used to create test media; same pinned files as build_mac.sh
+          FF=https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1
+          bash tools/pinned_download.sh "$FF/ffmpeg-darwin-arm64.gz" 8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa bin/ffmpeg.gz
+          bash tools/pinned_download.sh "$FF/ffprobe-darwin-arm64.gz" d986a8ec7b030899fe66a8a288ed809a3543338705a3ce178cfb85869c5d80be bin/ffprobe.gz
+          gunzip -f bin/ffmpeg.gz bin/ffprobe.gz
           chmod +x bin/ffmpeg bin/ffprobe
           xcodebuild -version
 
@@ -62,7 +64,7 @@ jobs:
       - name: Build for iPhone (unsigned .ipa - sign with Sideloadly)
         run: bash ios/build_ios.sh device
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
           name: SamDownloader-iOS

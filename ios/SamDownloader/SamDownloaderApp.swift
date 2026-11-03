@@ -84,13 +84,18 @@ final class MainViewController: UIViewController {
         }
     }
 
-    /// A link shared to the app, or a tab to show.
+    /// A link shared to the app, or a tab to show. Any website or app can open samdownloader://
+    /// links, so only a plain web link (looked up, never downloaded without a tap) or one of the
+    /// app's own tabs is accepted.
     func handle(_ url: URL) {
         guard url.scheme == "samdownloader" else { return }
         let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        if url.host == "download", let link = parts?.queryItems?.first(where: { $0.name == "url" })?.value {
+        if url.host == "download", let link = parts?.queryItems?.first(where: { $0.name == "url" })?.value,
+           link.count <= 2048, let web = URL(string: link), ["http", "https"].contains(web.scheme?.lowercased() ?? ""),
+           web.host?.isEmpty == false {
             deliver("samdlOpenLink", link, query: "url")
-        } else if url.host == "tab", let tab = url.pathComponents.dropFirst().first {
+        } else if url.host == "tab", let tab = url.pathComponents.dropFirst().first,
+                  ["download", "accounts", "settings"].contains(tab) {
             deliver("samdlTab", tab, query: "tab")
         }
     }

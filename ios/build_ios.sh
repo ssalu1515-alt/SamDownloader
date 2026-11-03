@@ -7,13 +7,18 @@ cd "$(dirname "$0")"
 MODE="${1:-device}"
 PY_TAG="3.14-b11"           # BeeWare Python-Apple-support release
 PY_VER="${PY_TAG%%-*}"
+# SHA-256 of that release's iOS tarball: change both together (checked by tools/pinned_download.sh)
+PY_SHA="b591f3301bd22a4f423c49c746cac9e55558b909fd14d6eb8327ccc62234ab7b"
 
 # 1. Python for iOS (Python.xcframework)
 if [ ! -d Python.xcframework ]; then
   echo "Downloading Python $PY_VER for iOS..."
   mkdir -p .python-support
-  curl -fsSL "https://github.com/beeware/Python-Apple-support/releases/download/${PY_TAG}/Python-${PY_VER}-iOS-support.${PY_TAG#*-}.tar.gz" \
-    | tar -xz -C .python-support
+  bash ../tools/pinned_download.sh \
+    "https://github.com/beeware/Python-Apple-support/releases/download/${PY_TAG}/Python-${PY_VER}-iOS-support.${PY_TAG#*-}.tar.gz" \
+    "$PY_SHA" .python-support/python.tar.gz
+  tar -xzf .python-support/python.tar.gz -C .python-support
+  rm .python-support/python.tar.gz
   mv "$(find .python-support -maxdepth 3 -type d -name Python.xcframework | head -n 1)" Python.xcframework
 fi
 

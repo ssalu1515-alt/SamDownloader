@@ -47,6 +47,10 @@ enum WebView {
                 if let file { preview(file) }
             case "openFiles":
                 openFilesApp()
+            case "openURL":  // the update banner's download page, in Safari
+                if let url = (body["url"] as? String).flatMap(URL.init(string:)), url.scheme == "https" {
+                    DispatchQueue.main.async { UIApplication.shared.open(url) }
+                }
             case "login":
                 if let site = body["site"] as? String, let name = body["name"] as? String,
                    let url = (body["url"] as? String).flatMap(URL.init(string:)),

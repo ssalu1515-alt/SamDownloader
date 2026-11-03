@@ -122,12 +122,21 @@
   .sheet-head h2 { flex: 1 1 auto; }
   .linkbtn { background: none; border: 0; color: var(--accent); font-size: 14px; padding: 6px 0; }
   [hidden] { display: none !important; }
+  .update { display: flex; flex-wrap: wrap; align-items: center; border: 1px solid var(--accent); border-radius: 14px; padding: 12px 14px; background: var(--card); }
+  .update .txt { flex: 1 1 180px; font-size: 14px; line-height: 1.35; margin-right: 8px; }
+  .update .txt small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .update .btn + .btn { margin-left: 6px; }
 </style>
 </head>
 <body>
 
 <!-- ============================================================ Download -->
 <section class="screen" id="tab-download">
+  <div class="update" id="updateBox" hidden>
+    <div class="txt"><b id="updateTitle"></b><small id="updateNote"></small></div>
+    <button class="btn sm" id="updateBtn">Get update</button>
+    <button class="btn outline sm" id="updateLater">Later</button>
+  </div>
   <div>
     <h1 class="grad-text">SamDownloader</h1>
     <div class="muted">Paste a video link and download in HD.</div>
@@ -635,6 +644,22 @@ $("clearFilesBtn").onclick = function () {
   });
 };
 window.samdlVersion = function (v) { $("appVersion").textContent = v; };
+
+// ------------------------------------------------------------ updates (see updater.py)
+// iPhone apps installed from a file can't replace themselves, so this opens the download page.
+var updatePage = null;
+function checkUpdate() {
+  fetch("/api/update").then(function (r) { return r.json(); }).then(function (u) {
+    if (!u.available) return;
+    updatePage = u.page;
+    $("updateTitle").textContent = "SamDownloader " + u.latest + " is out (you have " + u.current + ")";
+    $("updateNote").textContent = (u.notes ? u.notes + " " : "") + "Tap Get update, then install it the same way you installed this app.";
+    $("updateBox").hidden = false;
+  }).catch(function () {});
+}
+$("updateBtn").onclick = function () { if (updatePage) native({ action: "openURL", url: updatePage }); };
+$("updateLater").onclick = function () { $("updateBox").hidden = true; };
+checkUpdate();
 
 saveSettings();  // tell the app the current settings
 native({ action: "ready" });

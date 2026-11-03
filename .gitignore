@@ -23,6 +23,7 @@ ios/.python-support/
 ios/app_packages/
 ios/app/app.py
 ios/app/telegram_dl.py
+ios/app/updater.py
 ios/app/telegram_api.json
 ios/app/templates/
 ios/app/assets/

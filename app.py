@@ -26,6 +26,7 @@ import qrcode.image.svg
 import yt_dlp
 
 import telegram_dl
+import updater
 
 FROZEN = getattr(sys, "frozen", False)
 IS_WINDOWS = sys.platform == "win32"
@@ -321,7 +322,8 @@ def sign_out(site_key):
 PHONE_PORT = 8765
 LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online_start", "online_stop",
                         "save_cookies", "storage_clear", "telegram_status", "telegram_config", "telegram_qr",
-                        "telegram_phone", "telegram_code", "telegram_password", "telegram_cancel", "telegram_logout"}
+                        "telegram_phone", "telegram_code", "telegram_password", "telegram_cancel", "telegram_logout",
+                        "update_install", "update_page"}
 _phone_server = None
 
 
@@ -484,6 +486,25 @@ def online_start():
 def online_stop():
     with _tunnel_lock:
         _stop_tunnel()
+    return jsonify(ok=True)
+
+
+@app.get("/api/update")
+def update_status():
+    """Is there a newer SamDownloader? (see updater.py)"""
+    if not is_local():
+        return jsonify(available=False)
+    return jsonify(updater.status())
+
+
+@app.post("/api/update/install")
+def update_install():
+    return jsonify(updater.install())
+
+
+@app.post("/api/update/page")
+def update_page():
+    webbrowser.open(updater.PAGE)
     return jsonify(ok=True)
 
 

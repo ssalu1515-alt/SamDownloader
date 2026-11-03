@@ -168,6 +168,8 @@ private fun AppRoot(vm: MainViewModel) {
         }
     }
 
+    UpdateDialog()
+
     Scaffold(
         containerColor = Bg,
         bottomBar = {
@@ -197,6 +199,64 @@ private fun AppRoot(vm: MainViewModel) {
             }
         }
     }
+}
+
+/** Offers a newer version from the download page when one is out (see Updater.kt). */
+@Composable
+private fun UpdateDialog() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var release by remember { mutableStateOf<Updater.Release?>(null) }
+    var progress by remember { mutableStateOf<Int?>(null) }
+    var apk by remember { mutableStateOf<java.io.File?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { release = Updater.check() }
+    val r = release ?: return
+
+    fun install(file: java.io.File) {
+        if (Updater.canInstall(ctx)) {
+            error = null
+            Updater.install(ctx, file)
+        } else {
+            error = "Turn on \"Allow from this source\" for SamDownloader on the next screen, then come back and tap Install."
+            Updater.askPermission(ctx)
+        }
+    }
+
+    val downloading = progress != null && apk == null
+    AlertDialog(
+        onDismissRequest = { if (!downloading) release = null },
+        containerColor = CardBg,
+        title = { Text("Update available") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("SamDownloader ${r.version} is ready (you have ${BuildConfig.VERSION_NAME}). Your downloads, settings and logins stay.")
+                if (r.notes.isNotBlank()) Text(r.notes, color = Muted, fontSize = 13.sp)
+                if (downloading) {
+                    LinearProgressIndicator(progress = { (progress ?: 0) / 100f }, Modifier.fillMaxWidth(), color = Accent, trackColor = Line)
+                }
+                error?.let { Text(it, color = Err, fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !downloading, onClick = {
+                apk?.let { install(it); return@TextButton }
+                error = null
+                progress = 0
+                scope.launch {
+                    try {
+                        val file = Updater.download(ctx, r) { progress = it }
+                        apk = file
+                        install(file)
+                    } catch (e: Exception) {
+                        progress = null
+                        error = "Couldn't download the update. Check your internet and try again."
+                    }
+                }
+            }) { Text(if (apk != null) "Install" else if (downloading) "Downloading ${progress}%" else "Update now") }
+        },
+        dismissButton = { if (!downloading) TextButton(onClick = { release = null }) { Text("Later") } },
+    )
 }
 
 // ---------------------------------------------------------------- Download tab

@@ -20,7 +20,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 HOSTS = ("t.me", "telegram.me", "telegram.dog")
 CHUNK = 512 * 1024   # bytes per request (Telegram's maximum)
 PARALLEL = 4         # requests in flight while downloading

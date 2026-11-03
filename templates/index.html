@@ -104,10 +104,22 @@
     .acc > :not(:last-child) { margin-right: 10px; }
     .phone-box { top: 0; right: 0; bottom: 0; left: 0; }
   }
+  .update { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 0 0 20px; padding: 12px 16px;
+    border: 1px solid var(--accent); border-radius: 14px; background: #241d4d; }
+  .update .txt { flex: 1 1 260px; font-size: .92rem; }
+  .update .txt small { display: block; color: var(--muted); margin-top: 2px; }
+  .update .ubar { flex-basis: 100%; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .update .ubar div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .3s; }
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div id="updateBox" class="update" hidden>
+    <div class="txt"><b id="updateTitle"></b><small id="updateNote"></small></div>
+    <button id="updateBtn" class="small">Update now</button>
+    <button id="updateLater" class="ghost small">Later</button>
+    <div id="updateBar" class="ubar" hidden><div></div></div>
+  </div>
   <h1><span>SamDownloader</span></h1>
   <p class="sub">Copy a video or status link, paste it below, and download in HD.</p>
 
@@ -366,6 +378,36 @@ function showFix(action) {
 
 loadAccounts();
 setInterval(() => { if (signInPending) loadAccounts(); }, 2000);
+
+// ---- Updates: a banner when a newer SamDownloader is out (see updater.py)
+let updateDismissed = false, updateTimer = null;
+function showUpdate(u) {
+  if (!u || !u.available || (updateDismissed && u.state === "idle")) { $("updateBox").hidden = true; return; }
+  $("updateBox").hidden = false;
+  const busy = u.state === "downloading" || u.state === "installing";
+  $("updateTitle").textContent = u.state === "installing"
+    ? "Installing the update - SamDownloader will reopen by itself in a moment."
+    : u.state === "downloading" ? `Downloading SamDownloader ${u.latest}... ${u.progress}%`
+    : `A new version of SamDownloader is ready: ${u.latest} (you have ${u.current})`;
+  $("updateNote").textContent = u.state === "error" ? u.error : busy ? "You can keep using the app." : (u.notes || "");
+  $("updateBtn").hidden = busy;
+  $("updateLater").hidden = busy;
+  $("updateBtn").textContent = !u.can_install ? "Download" : u.state === "error" ? "Try again" : "Update now";
+  $("updateBar").hidden = !busy;
+  $("updateBar").firstElementChild.style.width = u.progress + "%";
+  clearTimeout(updateTimer);
+  if (busy) updateTimer = setTimeout(checkUpdate, 700);
+}
+async function checkUpdate() {
+  try { showUpdate(await (await fetch("/api/update")).json()); } catch { /* offline */ }
+}
+$("updateBtn").onclick = async () => {
+  const u = await (await fetch("/api/update")).json();
+  if (!u.can_install) return fetch("/api/update/page", { method: "POST" });
+  showUpdate(await api("/api/update/install", {}));
+};
+$("updateLater").onclick = () => { updateDismissed = true; $("updateBox").hidden = true; };
+if ({{ "false" if phone or ios else "true" }}) { checkUpdate(); setInterval(checkUpdate, 60 * 60 * 1000); }  // on the computer only
 function fmtTime(s) { if (!s) return ""; s = Math.round(s); const m = Math.floor(s / 60); return m + ":" + String(s % 60).padStart(2, "0"); }
 
 const IOS = {{ "true" if ios else "false" }};  // running inside the SamDownloader iOS app

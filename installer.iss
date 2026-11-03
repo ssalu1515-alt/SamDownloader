@@ -1,6 +1,6 @@
 [Setup]
 AppName=SamDownloader
-AppVersion=1.2.1
+AppVersion=1.2.2
 AppPublisher=SA Brothers
 AppCopyright=Developed by SA Brothers
 DefaultDirName={autopf}\SamDownloader
@@ -30,3 +30,5 @@ Name: "{autodesktop}\SamDownloader"; Filename: "{app}\SamDownloader.exe"; Tasks:
 
 [Run]
 Filename: "{app}\SamDownloader.exe"; Description: "Launch SamDownloader"; Flags: nowait postinstall skipifsilent
+; In-app updates run this installer with /SILENT: reopen the app afterwards.
+Filename: "{app}\SamDownloader.exe"; Flags: nowait skipifnotsilent

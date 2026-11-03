@@ -18,7 +18,7 @@ if [ ! -d Python.xcframework ]; then
 fi
 
 # 2. SamDownloader's Python code (shared with the desktop apps)
-cp ../app.py ../telegram_dl.py app/
+cp ../app.py ../telegram_dl.py ../updater.py app/
 rm -f app/telegram_api.json
 if [ -f ../telegram_api.json ]; then cp ../telegram_api.json app/; else echo "telegram_api.json not found - Telegram sign-in will ask for an API key"; fi
 rm -rf app/templates app/assets && cp -R ../templates app/templates

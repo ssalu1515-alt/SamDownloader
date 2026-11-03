@@ -108,16 +108,7 @@ def _install():
         url = f"{BASE}/releases/download/v{_state['latest']}/{name}"
         folder = tempfile.mkdtemp(prefix="samdl-update-")
         path = os.path.join(folder, name)
-        with _get(url, timeout=60) as r, open(path, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            done = 0
-            while chunk := r.read(1 << 18):
-                f.write(chunk)
-                done += len(chunk)
-                if total:
-                    _state["progress"] = round(done * 100 / total)
-        if total and done != total:
-            raise OSError("the download was cut off")
+        _download(url, path)
         _state.update(state="installing", progress=100)
         if sys.platform == "win32":
             _run_windows_installer(path)
@@ -129,6 +120,40 @@ def _install():
         print("update failed:", e, flush=True)
         _state.update(state="error", error=f"The update couldn't be installed ({e}). "
                                             "Try again, or download it from the download page.")
+
+
+def _download(url, path, attempts=6):
+    """Saves url to path; a dropped or stalled connection carries on where it stopped (HTTP Range)."""
+    failures = 0
+    while True:
+        have = os.path.getsize(path) if os.path.exists(path) else 0
+        req = urllib.request.Request(url, headers={"User-Agent": f"SamDownloader/{CURRENT}"})
+        if have:
+            req.add_header("Range", f"bytes={have}-")
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 - fixed https URL
+                resumed = r.status == 206
+                if resumed:
+                    total = int((r.headers.get("Content-Range") or "/0").rsplit("/", 1)[1] or 0)
+                else:
+                    total, have = int(r.headers.get("Content-Length") or 0), 0
+                done = have
+                with open(path, "ab" if resumed else "wb") as f:
+                    while chunk := r.read(1 << 18):
+                        f.write(chunk)
+                        done += len(chunk)
+                        failures = 0  # making progress
+                        if total:
+                            _state["progress"] = round(done * 100 / total)
+            if total and done != total:
+                raise OSError(f"cut off at {done} of {total} bytes")
+            return
+        except OSError as e:  # URLError, timeouts and resets are all OSErrors
+            failures += 1
+            print(f"update download: {e} (attempt {failures})", flush=True)
+            if failures >= attempts:
+                raise
+            time.sleep(3 * failures)
 
 
 def _run_windows_installer(path):

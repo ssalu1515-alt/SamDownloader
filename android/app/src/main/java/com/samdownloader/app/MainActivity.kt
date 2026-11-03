@@ -249,8 +249,9 @@ private fun UpdateDialog() {
                         apk = file
                         install(file)
                     } catch (e: Exception) {
+                        android.util.Log.w("SamDownloaderUpdate", "update failed", e)
                         progress = null
-                        error = "Couldn't download the update. Check your internet and try again."
+                        error = "Couldn't download the update. Check your internet and tap Update now to carry on where it stopped."
                     }
                 }
             }) { Text(if (apk != null) "Install" else if (downloading) "Downloading ${progress}%" else "Update now") }

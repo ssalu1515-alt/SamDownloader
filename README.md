@@ -6,6 +6,13 @@ Paste (or share) a video link and download it in HD. Works with YouTube, Instagr
 Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo and 1800+ more sites
 (powered by yt-dlp). The Android app also saves WhatsApp statuses.
 
+**Automatic updates (1.2.2+):** each app checks the public downloads page for a newer version
+and offers it: Windows and Mac install it and reopen, Android downloads it and asks to **Install**,
+iPhone opens the download page. To ship an update: bump the version, build, create the GitHub
+release (Mac + iPhone files are added by Actions), then run
+`bash tools/publish_downloads.sh <version> "<what's new>"`, which copies everything plus
+`version.json` (what the apps read) to the downloads page.
+
 ## Downloads (see Releases)
 
 | File | For |

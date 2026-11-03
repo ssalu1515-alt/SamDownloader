@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 ARCH="$(uname -m)"                     # arm64 (Apple Silicon) or x86_64 (Intel)
 FF_ARCH=$([ "$ARCH" = "arm64" ] && echo arm64 || echo x64)
 
-python3 -m pip install -q -U -r requirements.txt pywebview pyinstaller
+python3 -m pip install -q -U -r requirements.txt pywebview pystray pyinstaller
 
 # ffmpeg/ffprobe (static builds), QuickJS for YouTube and cloudflared, bundled inside the app.
 # Each download is a fixed version checked against its SHA-256 (tools/pinned_download.sh), so a
@@ -52,7 +52,7 @@ TG_KEY=()
 python3 -m PyInstaller --noconfirm --clean --windowed --name SamDownloader --icon assets/icon.icns \
   --osx-bundle-identifier com.samdownloader.app \
   --add-data "templates:templates" --add-data "assets:assets" --add-binary "bin:bin" ${TG_KEY[@]+"${TG_KEY[@]}"} \
-  --collect-data yt_dlp_ejs --collect-all webview \
+  --collect-data yt_dlp_ejs --collect-all webview --hidden-import pystray._darwin \
   --distpath dist --workpath build desktop.py
 
 # Disk image with an Applications shortcut, so users drag the app across.

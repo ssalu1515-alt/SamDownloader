@@ -360,7 +360,8 @@ PHONE_PORT = 8765
 LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online_start", "online_stop",
                         "save_cookies", "storage_clear", "telegram_status", "telegram_config", "telegram_qr",
                         "telegram_phone", "telegram_code", "telegram_password", "telegram_cancel", "telegram_logout",
-                        "update_install", "update_page", "phone_reset"}
+                        "update_install", "update_page", "phone_reset", "link_status", "desktop_settings",
+                        "desktop_settings_save", "desktop_show"}
 _phone_server = None
 
 
@@ -451,9 +452,9 @@ def _start_phone_server():
     return None
 
 
-def _link_response(url):
+def _link_response(url, **extra):
     qr = qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=12, border=2)
-    return jsonify(url=url, qr=qr.to_string(encoding="unicode"))
+    return jsonify(url=url, qr=qr.to_string(encoding="unicode"), **extra)
 
 
 @app.post("/api/phone/start")
@@ -464,6 +465,8 @@ def phone_start():
     error = _start_phone_server()
     if error:
         return jsonify(error=error), 400
+    if load_settings()["link"] != "online":
+        save_settings(link="wifi")
     return _link_response(f"http://{ip}:{PHONE_PORT}/?t={PHONE_KEY}")
 
 
@@ -510,6 +513,7 @@ def _start_tunnel(timeout=45):
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace",
         creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0)
+    _close_with_app(proc)
     found, log = threading.Event(), []
 
     def read():  # cloudflared logs to stderr; keep draining it so it never blocks
@@ -533,6 +537,38 @@ def _start_tunnel(timeout=45):
 
 atexit.register(_stop_tunnel)
 
+_job = None  # Windows job object that takes cloudflared down with the app
+
+
+def _close_with_app(proc):
+    """Windows: put the child in a job that ends when SamDownloader ends, even if it's killed
+    or crashes, so no internet link is ever left running on its own."""
+    global _job
+    if not IS_WINDOWS:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        if _job is None:
+            class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                            ("SchedulingClass", wintypes.DWORD), ("IoCounters", ctypes.c_uint64 * 6),
+                            ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+            job = k32.CreateJobObjectW(None, None)
+            limits = Limits(LimitFlags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+            _job = job
+        k32.AssignProcessToJobObject(_job, int(proc._handle))
+    except Exception as e:  # noqa: BLE001 - the link still works; it just isn't tied to the app
+        print("couldn't tie cloudflared to the app:", e, flush=True)
+
 
 @app.post("/api/online/start")
 def online_start():
@@ -543,6 +579,7 @@ def online_start():
         url, error = _start_tunnel()
     if error:
         return jsonify(error=error), 502
+    save_settings(link="online")
     return _link_response(f"{url}/?t={PHONE_KEY}")
 
 
@@ -550,6 +587,108 @@ def online_start():
 def online_stop():
     with _tunnel_lock:
         _stop_tunnel()
+    save_settings(link="wifi" if _phone_server else "off")
+    return jsonify(ok=True)
+
+
+# ------------------------------------------------------------------ running in the background
+# The desktop app (desktop.py) can keep running in the tray / menu bar after its window is
+# closed, and start with the computer, so the iPhone link keeps working. The link that was on
+# comes back by itself at start, and a dropped online link reconnects (watchdog below).
+
+SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+_DEFAULTS = {"background": True, "autostart": False, "link": "off"}
+_settings_lock = threading.Lock()
+DESKTOP = None  # set by desktop.py: object with show() and set_autostart(on) -> error or None
+
+
+def load_settings():
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = {}
+    return {k: saved.get(k, v) for k, v in _DEFAULTS.items()}
+
+
+def save_settings(**changes):
+    with _settings_lock:
+        s = dict(load_settings(), **changes)
+        os.makedirs(DATA_DIR, exist_ok=True)
+        tmp = SETTINGS_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(s, f)
+        os.replace(tmp, SETTINGS_FILE)
+        return s
+
+
+def current_link():
+    """(url, online) of the iPhone link that's on now, or (None, False)."""
+    if _tunnel["url"] and _tunnel["proc"] and _tunnel["proc"].poll() is None:
+        return f"{_tunnel['url']}/?t={PHONE_KEY}", True
+    ip = lan_ip()
+    if _phone_server and ip and not ip.startswith("127."):
+        return f"http://{ip}:{PHONE_PORT}/?t={PHONE_KEY}", False
+    return None, False
+
+
+def restore_link():
+    """Turns back on the iPhone link that was on when SamDownloader last ran."""
+    mode = load_settings()["link"]
+    if mode in ("wifi", "online"):
+        _start_phone_server()
+    if mode == "online":
+        with _tunnel_lock:
+            _start_tunnel()
+
+
+def _watchdog():
+    while True:
+        time.sleep(20)
+        try:
+            if load_settings()["link"] == "online" and not (_tunnel["proc"] and _tunnel["proc"].poll() is None):
+                print("online link dropped - reconnecting", flush=True)
+                _start_phone_server()
+                with _tunnel_lock:
+                    _start_tunnel()
+        except Exception as e:  # noqa: BLE001 - try again next round
+            print("watchdog:", e, flush=True)
+
+
+def start_background_services():
+    threading.Thread(target=restore_link, daemon=True).start()
+    threading.Thread(target=_watchdog, daemon=True).start()
+
+
+@app.get("/api/link")
+def link_status():
+    """The iPhone link that's on now (it changes when the online link reconnects)."""
+    url, online = current_link()
+    return _link_response(url, online=online) if url else jsonify(url=None)
+
+
+@app.get("/api/desktop/settings")
+def desktop_settings():
+    return jsonify(dict(load_settings(), available=DESKTOP is not None))
+
+
+@app.post("/api/desktop/settings")
+def desktop_settings_save():
+    body = request.json or {}
+    changes = {k: bool(body[k]) for k in ("background", "autostart") if k in body}
+    if "autostart" in changes and DESKTOP is not None:
+        error = DESKTOP.set_autostart(changes["autostart"])
+        if error:
+            return jsonify(error=error), 500
+    return jsonify(dict(save_settings(**changes), available=DESKTOP is not None))
+
+
+@app.post("/api/desktop/show")
+def desktop_show():
+    """A second copy of the app (double-clicked while this one runs in the tray) asks this one
+    to show its window instead of starting again."""
+    if DESKTOP is not None:
+        DESKTOP.show()
     return jsonify(ok=True)
 
 

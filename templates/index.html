@@ -109,6 +109,9 @@
   .update .txt { flex: 1 1 260px; font-size: .92rem; }
   .update .txt small { display: block; color: var(--muted); margin-top: 2px; }
   .update .ubar { flex-basis: 100%; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bg-settings { display: block; margin: 10px 0 6px; }
+  .bg-settings label { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; cursor: pointer; }
+  .bg-settings input { margin-top: 3px; accent-color: var(--accent); }
   .update .ubar div { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .3s; }
 </style>
 </head>
@@ -181,6 +184,10 @@
     <b>Saved to:</b> {{ download_dir }} &nbsp; <button class="ghost small" id="folderBtn">Open folder</button>
     <button class="ghost small" id="phoneBtn">📱 Use on iPhone</button>
     <button class="ghost small" id="onlineBtn">🌐 iPhone link (anywhere)</button><br>
+    <span id="bgSettings" class="bg-settings" hidden>
+      <label><input type="checkbox" id="setBackground"> Keep running in the <span class="where">tray</span> when I close the window (the iPhone link keeps working)</label>
+      <label><input type="checkbox" id="setAutostart"> Start SamDownloader when this computer starts</label>
+    </span>
     <b>WhatsApp statuses</b> have no web link. On Android, open
     <code>Internal storage/Android/media/com.whatsapp/WhatsApp/Media/.Statuses</code> after viewing a status, or share it to your PC.
   {% endif %}
@@ -494,6 +501,37 @@ if (!PHONE && !IOS) {
     setStatus("New link made - the old one no longer works.", "ok");
   };
   $("phoneClose").onclick = () => { $("phoneBox").hidden = true; };
+
+  // The online link reconnects by itself if the internet drops; show the new address if it changed.
+  setInterval(async () => {
+    if ($("phoneBox").hidden) return;
+    try {
+      const d = await (await fetch("/api/link")).json();
+      if (d.url && d.url !== $("phoneUrl").textContent) {
+        showLink(d, d.online);
+        setStatus("The iPhone link reconnected with a new address - scan the new QR code.", "ok");
+      }
+    } catch { /* app closing */ }
+  }, 10000);
+
+  // Running in the background (tray / menu bar) and starting with the computer (desktop.py).
+  const isMac = /Mac/.test(navigator.platform);
+  document.querySelectorAll(".bg-settings .where").forEach(e => { e.textContent = isMac ? "menu bar" : "tray"; });
+  const showBg = s => {
+    if (!s || !s.available) return;
+    $("bgSettings").hidden = false;
+    $("setBackground").checked = s.background;
+    $("setAutostart").checked = s.autostart;
+  };
+  fetch("/api/desktop/settings").then(r => r.json()).then(showBg).catch(() => {});
+  for (const [id, key] of [["setBackground", "background"], ["setAutostart", "autostart"]]) {
+    $(id).onchange = async () => {
+      const d = await api("/api/desktop/settings", { [key]: $(id).checked });
+      if (!d._ok) { setStatus(d.error || "Couldn't save that setting.", "err"); $(id).checked = !$(id).checked; return; }
+      showBg(d);
+      if (key === "autostart" && d.autostart) setStatus("SamDownloader will start (in the background) when this computer starts.", "ok");
+    };
+  }
 }
 
 // Opening the page as ...?url=<link> looks the link up straight away.

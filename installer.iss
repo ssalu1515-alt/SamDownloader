@@ -28,6 +28,10 @@ Name: "{group}\SamDownloader"; Filename: "{app}\SamDownloader.exe"
 Name: "{group}\Uninstall SamDownloader"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\SamDownloader"; Filename: "{app}\SamDownloader.exe"; Tasks: desktopicon
 
+[Registry]
+; "Start SamDownloader when this computer starts" (set by the app): removed on uninstall.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "SamDownloader"; Flags: uninsdeletevalue dontcreatekey
+
 [Run]
 Filename: "{app}\SamDownloader.exe"; Description: "Launch SamDownloader"; Flags: nowait postinstall skipifsilent
 ; In-app updates run this installer with /SILENT: reopen the app afterwards.

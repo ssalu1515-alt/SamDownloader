@@ -60,7 +60,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
@@ -210,7 +212,15 @@ private fun UpdateDialog() {
     var progress by remember { mutableStateOf<Int?>(null) }
     var apk by remember { mutableStateOf<java.io.File?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { release = Updater.check() }
+    var laterUntil by remember { mutableLongStateOf(0L) }
+    // Every time the app comes to the front (not only at first start, since Android often keeps
+    // it in memory); after "Later" it stays quiet for an hour.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (release == null && progress == null && System.currentTimeMillis() > laterUntil) {
+            scope.launch { Updater.check()?.let { release = it } }
+        }
+    }
+    val later = { release = null; laterUntil = System.currentTimeMillis() + 60 * 60 * 1000L }
     val r = release ?: return
 
     fun install(file: java.io.File) {
@@ -225,7 +235,7 @@ private fun UpdateDialog() {
 
     val downloading = progress != null && apk == null
     AlertDialog(
-        onDismissRequest = { if (!downloading) release = null },
+        onDismissRequest = { if (!downloading) later() },
         containerColor = CardBg,
         title = { Text("Update available") },
         text = {
@@ -256,7 +266,7 @@ private fun UpdateDialog() {
                 }
             }) { Text(if (apk != null) "Install" else if (downloading) "Downloading ${progress}%" else "Update now") }
         },
-        dismissButton = { if (!downloading) TextButton(onClick = { release = null }) { Text("Later") } },
+        dismissButton = { if (!downloading) TextButton(onClick = { later() }) { Text("Later") } },
     )
 }
 

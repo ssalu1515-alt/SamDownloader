@@ -274,6 +274,7 @@ enum Accounts {
         var request = URLRequest(url: PythonHost.baseURL.appendingPathComponent("api/cookies"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(PythonHost.token, forHTTPHeaderField: "X-SamDL-Token")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["site": site, "cookies": list])
         URLSession.shared.dataTask(with: request) { _, response, _ in
             done((response as? HTTPURLResponse)?.statusCode == 200)

@@ -4,6 +4,7 @@ Powered by yt-dlp (supports YouTube, Instagram, Facebook, TikTok, Snapchat,
 LinkedIn, X/Twitter, Pinterest, Reddit, Vimeo, Dailymotion and 1800+ more).
 """
 import atexit
+import io
 import os
 import shutil
 import subprocess
@@ -25,6 +26,7 @@ import qrcode
 import qrcode.image.svg
 import yt_dlp
 
+import secure_store
 import telegram_dl
 import updater
 
@@ -49,7 +51,8 @@ elif sys.platform == "darwin":
     DATA_DIR = os.path.expanduser("~/Library/Application Support/SamDownloader")
 else:
     DATA_DIR = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "SamDownloader")
-COOKIE_FILE = os.path.join(DATA_DIR, "cookies.txt")
+COOKIE_FILE = os.path.join(DATA_DIR, "cookies.txt")  # encrypted on Windows/Mac (secure_store)
+secure_store.migrate(COOKIE_FILE)  # plain-text logins saved by versions before 1.2.3
 
 app = Flask(__name__, template_folder=os.path.join(RES_DIR, "templates"))
 jobs = {}  # job_id -> dict(status, percent, speed, eta, filename, error)
@@ -132,10 +135,13 @@ def base_opts():
         opts["ffmpeg_location"] = BIN_DIR
     # Logins made in the app (or a cookies.txt placed next to the app) let yt-dlp get
     # past YouTube's bot check and download private/login-only posts.
-    for cookies in (COOKIE_FILE, os.path.join(BASE_DIR, "cookies.txt")):
-        if os.path.isfile(cookies):
-            opts["cookiefile"] = cookies
-            break
+    # The app's own logins are stored encrypted (secure_store), so yt-dlp gets them as an
+    # in-memory stream and never as a plain file on disk.
+    text = _cookie_text()
+    if text:
+        opts["cookiefile"] = _CookieStream(text)
+    elif os.path.isfile(os.path.join(BASE_DIR, "cookies.txt")):
+        opts["cookiefile"] = os.path.join(BASE_DIR, "cookies.txt")
     return opts
 
 
@@ -268,11 +274,47 @@ LOGIN_HANDLER = None  # callable(site_key) provided by the desktop app
 _cookie_lock = threading.Lock()
 
 
+def _cookie_text():
+    return secure_store.read_text(COOKIE_FILE)
+
+
+def _keep(ln):
+    return ln.strip() and (not ln.startswith("#") or ln.startswith("#HttpOnly_"))
+
+
 def _cookie_lines():
-    if not os.path.isfile(COOKIE_FILE):
-        return []
-    with open(COOKIE_FILE, encoding="utf-8") as f:
-        return [ln.rstrip("\n") for ln in f if ln.strip() and (not ln.startswith("#") or ln.startswith("#HttpOnly_"))]
+    return [ln for ln in (_cookie_text() or "").splitlines() if _keep(ln)]
+
+
+def _write_cookie_lines(lines):
+    secure_store.write_text(COOKIE_FILE, "# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
+
+
+def _cookie_key(line):
+    f = line.split("\t")
+    return (_line_domain(line), f[2], f[5]) if len(f) >= 7 else None
+
+
+class _CookieStream(io.StringIO):
+    """The logins handed to yt-dlp in memory. yt-dlp writes the cookies it refreshed back into
+    it when it finishes (truncate + write); those new values are then saved for the logins that
+    are still there. Cookies aren't added or brought back, so a sign-out made meanwhile sticks."""
+
+    def truncate(self, size=None):
+        self.seek(0)
+        result = super().truncate(0)
+        timer = threading.Timer(1.0, self._store)  # after yt-dlp has written them all
+        timer.daemon = True
+        timer.start()
+        return result
+
+    def _store(self):
+        fresh = {_cookie_key(ln): ln for ln in self.getvalue().splitlines() if _keep(ln) and _cookie_key(ln)}
+        with _cookie_lock:
+            lines = _cookie_lines()
+            updated = [fresh.get(_cookie_key(ln), ln) for ln in lines]
+            if updated != lines:
+                _write_cookie_lines(updated)
 
 
 def _line_domain(line):
@@ -295,10 +337,7 @@ def save_site_cookies(site_key, cookies):
         secure = "TRUE" if c.get("secure") else "FALSE"
         new.append(f"{prefix}{host}\t{sub}\t{c.get('path') or '/'}\t{secure}\t{int(c['expires'])}\t{c['name']}\t{c['value']}")
     with _cookie_lock:
-        lines = [ln for ln in _cookie_lines() if not _belongs(ln, domain)] + new
-        os.makedirs(os.path.dirname(COOKIE_FILE), exist_ok=True)
-        with open(COOKIE_FILE, "w", encoding="utf-8") as f:
-            f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
+        _write_cookie_lines([ln for ln in _cookie_lines() if not _belongs(ln, domain)] + new)
 
 
 def signed_in(site_key):
@@ -308,9 +347,7 @@ def signed_in(site_key):
 
 def sign_out(site_key):
     with _cookie_lock:
-        lines = [ln for ln in _cookie_lines() if not _belongs(ln, SITES[site_key]["domain"])]
-        with open(COOKIE_FILE, "w", encoding="utf-8") as f:
-            f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
+        _write_cookie_lines([ln for ln in _cookie_lines() if not _belongs(ln, SITES[site_key]["domain"])])
 
 
 # ------------------------------------------------------------------ phone mode
@@ -323,28 +360,40 @@ PHONE_PORT = 8765
 LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online_start", "online_stop",
                         "save_cookies", "storage_clear", "telegram_status", "telegram_config", "telegram_qr",
                         "telegram_phone", "telegram_code", "telegram_password", "telegram_cancel", "telegram_logout",
-                        "update_install", "update_page"}
+                        "update_install", "update_page", "phone_reset"}
 _phone_server = None
 
 
-def _phone_key():
-    """Kept across restarts so a phone's Home Screen shortcut keeps working."""
-    path = os.path.join(DATA_DIR, "phone_key")
-    try:
-        with open(path, encoding="utf-8") as f:
-            key = f.read().strip()
-        if key:
-            return key
-    except OSError:
-        pass
-    key = secrets.token_urlsafe(12)
-    os.makedirs(DATA_DIR, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(key)
+PHONE_KEY_FILE = os.path.join(DATA_DIR, "phone_key")  # encrypted like the logins
+
+
+def _phone_key(new=False):
+    """Kept across restarts so a phone's Home Screen shortcut keeps working, until the user
+    makes a new link (then every old link and saved phone stops working)."""
+    secure_store.migrate(PHONE_KEY_FILE)
+    key = None if new else (secure_store.read_text(PHONE_KEY_FILE) or "").strip()
+    if not key:
+        key = secrets.token_urlsafe(16)
+        secure_store.write_text(PHONE_KEY_FILE, key)
     return key
 
 
 PHONE_KEY = _phone_key()
+
+# ------------------------------------------------------------------ this computer's own page
+# The app's window talks to this server on 127.0.0.1. Any website open in the user's browser
+# can send requests there too, so: every request must name this computer as its address (stops
+# "DNS rebinding" sites from reading replies), and every command (POST) must carry LOCAL_TOKEN,
+# a secret only the app's own page gets (stops other sites from triggering actions).
+LOCAL_TOKEN = os.environ.get("SAMDL_LOCAL_TOKEN") or secrets.token_urlsafe(24)
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+TOKEN_HEADER = "X-SamDL-Token"
+
+
+def _host_is_local():
+    host = request.host.lower()
+    name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    return name in LOCAL_HOSTS
 
 
 def is_local():
@@ -358,6 +407,11 @@ def is_local():
 @app.before_request
 def guard_remote():
     if is_local():
+        if not _host_is_local():
+            return "SamDownloader: wrong address.", 403
+        if request.method not in ("GET", "HEAD", "OPTIONS") and not secrets.compare_digest(
+                request.headers.get(TOKEN_HEADER, ""), LOCAL_TOKEN):
+            return jsonify(error="This request didn't come from SamDownloader's own window."), 403
         return None
     if PHONE_KEY not in (request.args.get("t"), request.cookies.get("sdt")):
         return "SamDownloader: scan the QR code shown in the app on your computer.", 403
@@ -369,7 +423,9 @@ def guard_remote():
 @app.after_request
 def remember_phone(resp):
     if not is_local() and request.args.get("t") == PHONE_KEY:
-        resp.set_cookie("sdt", PHONE_KEY, max_age=365 * 24 * 3600, samesite="Lax")
+        # httponly: page scripts can't read it; secure on the https online link.
+        online = "Cf-Connecting-Ip" in request.headers
+        resp.set_cookie("sdt", PHONE_KEY, max_age=365 * 24 * 3600, samesite="Lax", httponly=True, secure=online)
     return resp
 
 
@@ -409,6 +465,14 @@ def phone_start():
     if error:
         return jsonify(error=error), 400
     return _link_response(f"http://{ip}:{PHONE_PORT}/?t={PHONE_KEY}")
+
+
+@app.post("/api/phone/reset")
+def phone_reset():
+    """New secret key: every link shared before, and every phone that used one, stops working."""
+    global PHONE_KEY
+    PHONE_KEY = _phone_key(new=True)
+    return jsonify(ok=True)
 
 
 # ------------------------------------------------------------------ online link
@@ -524,10 +588,12 @@ def touch_icon():
 
 @app.route("/")
 def index():
+    # Only the app's own window gets LOCAL_TOKEN; phones (which use the phone key) never see it.
+    token = LOCAL_TOKEN if is_local() else ""
     if IS_IOS:
-        return render_template("ios.html", sites=SITES)
+        return render_template("ios.html", sites=SITES, token=token)
     return render_template("index.html", download_dir=DOWNLOAD_DIR, phone=not is_local(), ios=IS_IOS,
-                           online="Cf-Connecting-Ip" in request.headers)
+                           online="Cf-Connecting-Ip" in request.headers, token=token)
 
 
 @app.post("/api/info")

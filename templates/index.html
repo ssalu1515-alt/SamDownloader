@@ -200,6 +200,7 @@
         <button class="ghost small" id="copyLink">Copy link</button></p>
       <p class="label" id="phoneNote">Keep SamDownloader open on this computer while you use it. If Windows asks about the firewall, click <b>Allow</b>.</p>
       <button class="ghost small" id="onlineStop" hidden>Stop the online link</button>
+      <button class="ghost small" id="phoneReset" title="Use this if the link was shared with someone it shouldn't have been">New link (old ones stop working)</button>
     </div>
   </div>
 
@@ -248,6 +249,15 @@
 </div>
 
 <script>
+// Commands to SamDownloader carry this window's secret, so other websites can't send them (app.py).
+const SAMDL_TOKEN = {{ token | tojson }};
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (input, init = {}) => {
+  if (SAMDL_TOKEN && (init.method || "GET").toUpperCase() !== "GET") {
+    init = { ...init, headers: { ...(init.headers || {}), "X-SamDL-Token": SAMDL_TOKEN } };
+  }
+  return nativeFetch(input, init);
+};
 const $ = id => document.getElementById(id);
 let quality = "best";
 let options = [];
@@ -428,7 +438,9 @@ const PHONE = {{ "true" if phone else "false" }};  // page opened from a phone o
 
 if (!PHONE && !IOS) {
   $("folderBtn").onclick = () => fetch("/api/open-folder", { method: "POST" });
+  let linkOnline = false;
   const showLink = (d, online) => {
+    linkOnline = online;
     $("phoneQr").innerHTML = d.qr;
     $("phoneUrl").textContent = d.url;
     $("phoneTitle").textContent = online ? "iPhone link - works anywhere" : "Use SamDownloader on your iPhone";
@@ -470,6 +482,16 @@ if (!PHONE && !IOS) {
     (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
       .then(() => { $("copyLink").textContent = "Copied"; setTimeout(() => { $("copyLink").textContent = "Copy link"; }, 1500); })
       .catch(() => { getSelection().selectAllChildren($("phoneUrl")); });
+  };
+  $("phoneReset").onclick = async () => {
+    if (!confirm("Make a new link? Every link you shared before stops working, and phones that used one need the new link.")) return;
+    const reset = await api("/api/phone/reset", {});
+    if (!reset._ok) return setStatus(reset.error || "Couldn't make a new link.", "err");
+    const r = await fetch(linkOnline ? "/api/online/start" : "/api/phone/start", { method: "POST" });
+    const d = await readJson(r);
+    if (!r.ok) return setStatus(d.error, "err");
+    showLink(d, linkOnline);
+    setStatus("New link made - the old one no longer works.", "ok");
   };
   $("phoneClose").onclick = () => { $("phoneBox").hidden = true; };
 }

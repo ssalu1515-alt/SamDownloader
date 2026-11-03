@@ -20,7 +20,12 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
+
+try:  # Windows/Mac/iPhone apps; Android's bundled helper has no secure_store (its storage is private)
+    import secure_store as _secure
+except ImportError:
+    _secure = None
 HOSTS = ("t.me", "telegram.me", "telegram.dog")
 CHUNK = 512 * 1024   # bytes per request (Telegram's maximum)
 PARALLEL = 4         # requests in flight while downloading
@@ -239,8 +244,15 @@ class Telegram:
             json.dump({"api_id": int(api_id), "api_hash": api_hash}, f)
         self._reset()
 
-    # ---- saved login
+    # ---- saved login (full access to the Telegram account: encrypted on Windows/Mac)
     def _saved(self):
+        if _secure:
+            _secure.migrate(self.session_file)
+            text = _secure.read_text(self.session_file)
+            try:
+                return json.loads(text) if text else {}
+            except ValueError:
+                return {}
         try:
             with open(self.session_file, encoding="utf-8") as f:
                 return json.load(f)
@@ -250,6 +262,9 @@ class Telegram:
     def _save(self, name=None):
         data = {"session": self.client.session.save(), "name": name or self._saved().get("name", "")}
         os.makedirs(self.data_dir, exist_ok=True)
+        if _secure:
+            _secure.write_text(self.session_file, json.dumps(data))
+            return
         tmp = self.session_file + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f)

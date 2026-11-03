@@ -6,6 +6,10 @@ import Foundation
 enum PythonHost {
     static let port = 8790
     static var baseURL: URL { URL(string: "http://127.0.0.1:\(port)")! }
+    /// Secret the engine requires on every command (app.py LOCAL_TOKEN), so other apps on the
+    /// phone that reach 127.0.0.1 can't drive it. Tests pass a fixed one in the environment.
+    static let token: String = ProcessInfo.processInfo.environment["SAMDL_LOCAL_TOKEN"]
+        ?? (UUID().uuidString + UUID().uuidString).replacingOccurrences(of: "-", with: "")
 
     /// Downloads live in Documents so they show up in the Files app (On My iPhone ▸ SamDownloader).
     static let downloadsDir: URL = {
@@ -28,6 +32,7 @@ enum PythonHost {
         setenv("SAMDL_DOWNLOAD_DIR", downloadsDir.path, 1)
         setenv("SAMDL_DATA_DIR", support.path, 1)
         setenv("SSL_CERT_FILE", resources + "/app_packages/certifi/cacert.pem", 1)
+        setenv("SAMDL_LOCAL_TOKEN", token, 1)
         // Python joins video + audio by calling back into Swift through this C pointer.
         let merger = unsafeBitCast(mergeCallback, to: UnsafeRawPointer.self)
         setenv("SAMDL_MERGE_FN", String(UInt(bitPattern: merger)), 1)

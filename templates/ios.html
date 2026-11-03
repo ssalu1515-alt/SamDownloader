@@ -299,6 +299,23 @@
 var $ = function (id) { return document.getElementById(id); };
 var SITES = {{ sites | tojson }};
 
+// Commands to the engine carry this page's secret, so nothing else on the phone can send them (app.py).
+var SAMDL_TOKEN = {{ token | tojson }};
+var nativeFetch = window.fetch.bind(window);
+window.fetch = function (input, init) {
+  init = init || {};
+  if (SAMDL_TOKEN && (init.method || "GET").toUpperCase() !== "GET") {
+    var headers = {};
+    for (var k in (init.headers || {})) headers[k] = init.headers[k];
+    headers["X-SamDL-Token"] = SAMDL_TOKEN;
+    var copy = {};
+    for (var j in init) copy[j] = init[j];
+    copy.headers = headers;
+    init = copy;
+  }
+  return nativeFetch(input, init);
+};
+
 // ------------------------------------------------------------ bridge to the iPhone app
 function native(msg) {
   try { window.webkit.messageHandlers.samdl.postMessage(msg); } catch (e) { console.log("native", msg); }

@@ -25,6 +25,25 @@ def download(client, url, quality):
     return {"status": "timeout"}
 
 
+def security_checks():
+    """Other websites can't drive the app, and saved logins are encrypted (Keychain on a Mac)."""
+    import secure_store
+    failures = []
+    c = app.app.test_client()
+    no_token = c.post("/api/storage/clear", data="x", headers={"Content-Type": "text/plain"}).status_code
+    rebind = c.get("/api/accounts", headers={"Host": "attacker.example:80"}).status_code
+    with_token = c.post("/api/logout", json={"site": "x"}, headers={"X-SamDL-Token": app.LOCAL_TOKEN}).status_code
+    print(f"security: command without token -> {no_token}, foreign Host -> {rebind}, with token -> {with_token}")
+    if (no_token, rebind, with_token) != (403, 403, 200):
+        failures.append("local-api-guard")
+    blob = secure_store.protect(b"login secret")
+    encrypted = blob.startswith(secure_store.MAGIC) and b"login secret" not in blob
+    print("security: saved logins encrypted:", encrypted if secure_store.enabled() else "n/a on this platform")
+    if secure_store.enabled() and not (encrypted and secure_store.unprotect(blob) == b"login secret"):
+        failures.append("secure-store")
+    return failures
+
+
 def main():
     failures = []
     qjs = os.path.join(app.BIN_DIR, "qjs" + app.EXE)
@@ -33,7 +52,10 @@ def main():
     if out.stdout.strip() != "42":
         failures.append("quickjs")
 
+    failures += security_checks()
+
     c = app.app.test_client()
+    c.environ_base["HTTP_X_SAMDL_TOKEN"] = app.LOCAL_TOKEN  # the app window's secret
     for test_video in TEST_VIDEOS:
         info = c.post("/api/info", json={"url": test_video}).json
         print("info:", test_video, "->", info.get("title") or info.get("error"))

@@ -1,0 +1,12 @@
+{
+  "name": "samdownloader-link",
+  "private": true,
+  "description": "Permanent iPhone link relay (Cloudflare Worker), see worker.js",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.151.2"
+  }
+}

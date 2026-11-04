@@ -1,0 +1,13 @@
+# Permanent iPhone link (see worker.js). Deploy from this folder:
+#   npx wrangler@4.151.2 login
+#   npx wrangler@4.151.2 kv namespace create LINKS      -> put the printed id below
+#   npx wrangler@4.151.2 deploy                          -> prints https://samdownloader-link.<you>.workers.dev
+# then set RELAY_URL in app.py to that address and build the apps.
+name = "samdownloader-link"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[[kv_namespaces]]
+binding = "LINKS"
+id = "00000000000000000000000000000000"  # replaced with the real KV namespace id when deployed

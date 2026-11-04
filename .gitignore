@@ -42,3 +42,7 @@ android/app/build/
 android/local.properties
 .idea/
 *.iml
+
+# Permanent-link relay (Cloudflare Worker): installed tools and local test data
+relay/node_modules/
+relay/.wrangler/

@@ -423,6 +423,7 @@ def guard_remote():
 
 @app.after_request
 def remember_phone(resp):
+    resp.headers["X-SamDownloader"] = "1"  # the relay tells this apart from "computer offline" errors
     if not is_local() and request.args.get("t") == PHONE_KEY:
         # httponly: page scripts can't read it; secure on the https online link.
         online = "Cf-Connecting-Ip" in request.headers
@@ -532,7 +533,74 @@ def _start_tunnel(timeout=45):
         _stop_tunnel()
         return None, ("Couldn't create the online link. Check the internet connection and try again."
                       + (f" ({tail[:200]})" if tail else ""))
+    _relay_register(_tunnel["url"])
     return _tunnel["url"], None
+
+
+# ------------------------------------------------------------------ permanent link
+# The quick tunnel's address changes on every start/reconnect, which would break a link saved
+# on an iPhone. The relay (relay/worker.js, a Cloudflare Worker) gives this computer a fixed
+# address, https://<relay>/p/<id>, and forwards to whatever the tunnel's address is now.
+# This computer registers each new tunnel address with its own secret.
+
+RELAY_URL = (os.environ.get("SAMDL_RELAY") or "").rstrip("/")  # set to the deployed Worker
+RELAY_FILE = os.path.join(DATA_DIR, "relay")  # this computer's link id + secret (encrypted)
+_relay = {"ok": False, "at": 0.0}
+
+
+def _relay_identity():
+    try:
+        saved = json.loads(secure_store.read_text(RELAY_FILE) or "{}")
+    except ValueError:
+        saved = {}
+    if not (saved.get("id") and saved.get("secret")):
+        saved = {"id": secrets.token_urlsafe(12), "secret": secrets.token_urlsafe(32)}
+        secure_store.write_text(RELAY_FILE, json.dumps(saved))
+    return saved
+
+
+def _tunnel_answers(tunnel_url, wait=90):
+    """A new quick-tunnel address takes a little while to work from the internet; switching the
+    permanent link to it before then would show phones the "computer is off" page."""
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        try:
+            req = urllib.request.Request(f"{tunnel_url}/manifest.webmanifest", headers={"User-Agent": "SamDownloader"})
+            with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310 - our own tunnel
+                if r.headers.get("X-SamDownloader"):
+                    return True
+        except urllib.error.HTTPError as e:
+            if e.headers.get("X-SamDownloader"):  # e.g. 403 "scan the QR code": it's us, so it works
+                return True
+        except Exception:  # noqa: BLE001 - not reachable yet
+            pass
+        time.sleep(3)
+    return False
+
+
+def _relay_register(tunnel_url):
+    if not RELAY_URL:
+        return False
+    _tunnel_answers(tunnel_url)
+    me = _relay_identity()
+    body = json.dumps({"id": me["id"], "secret": me["secret"], "url": tunnel_url}).encode()
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(f"{RELAY_URL}/register", data=body, method="POST",
+                                         headers={"Content-Type": "application/json",
+                                                  "User-Agent": f"SamDownloader/{telegram_dl.APP_VERSION}"})
+            with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - our relay
+                _relay.update(ok=r.status == 200, at=time.time())
+                return _relay["ok"]
+        except Exception as e:  # noqa: BLE001 - retried; the link still works by its tunnel address
+            print(f"relay register failed ({attempt + 1}/3): {e}", flush=True)
+            time.sleep(3)
+    _relay["ok"] = False
+    return False
+
+
+def permanent_link():
+    return f"{RELAY_URL}/p/{_relay_identity()['id']}?t={PHONE_KEY}" if RELAY_URL and _relay["ok"] else None
 
 
 atexit.register(_stop_tunnel)
@@ -580,7 +648,8 @@ def online_start():
     if error:
         return jsonify(error=error), 502
     save_settings(link="online")
-    return _link_response(f"{url}/?t={PHONE_KEY}")
+    fixed = permanent_link()
+    return _link_response(fixed or f"{url}/?t={PHONE_KEY}", permanent=bool(fixed))
 
 
 @app.post("/api/online/stop")
@@ -625,7 +694,7 @@ def save_settings(**changes):
 def current_link():
     """(url, online) of the iPhone link that's on now, or (None, False)."""
     if _tunnel["url"] and _tunnel["proc"] and _tunnel["proc"].poll() is None:
-        return f"{_tunnel['url']}/?t={PHONE_KEY}", True
+        return permanent_link() or f"{_tunnel['url']}/?t={PHONE_KEY}", True
     ip = lan_ip()
     if _phone_server and ip and not ip.startswith("127."):
         return f"http://{ip}:{PHONE_PORT}/?t={PHONE_KEY}", False
@@ -651,6 +720,8 @@ def _watchdog():
                 _start_phone_server()
                 with _tunnel_lock:
                     _start_tunnel()
+            elif _tunnel["url"] and RELAY_URL and (not _relay["ok"] or time.time() - _relay["at"] > 6 * 3600):
+                _relay_register(_tunnel["url"])  # retry a failed registration; keep it fresh
         except Exception as e:  # noqa: BLE001 - try again next round
             print("watchdog:", e, flush=True)
 
@@ -664,7 +735,7 @@ def start_background_services():
 def link_status():
     """The iPhone link that's on now (it changes when the online link reconnects)."""
     url, online = current_link()
-    return _link_response(url, online=online) if url else jsonify(url=None)
+    return _link_response(url, online=online, permanent=bool(online and permanent_link())) if url else jsonify(url=None)
 
 
 @app.get("/api/desktop/settings")
@@ -713,9 +784,13 @@ def update_page():
 
 @app.get("/manifest.webmanifest")
 def manifest():
+    # Through the permanent link the Home Screen app must start at /p/<id> on the relay, so it
+    # keeps finding this computer after the tunnel's address changes.
+    relay = request.headers.get("X-SamDL-Relay", "")
+    start = relay if re.fullmatch(r"/p/[A-Za-z0-9_-]{10,40}", relay) else "/"
     return jsonify(
         name="SamDownloader", short_name="SamDownloader", display="standalone",
-        start_url=f"/?t={PHONE_KEY}", background_color="#0f1020", theme_color="#0f1020",
+        start_url=f"{start}?t={PHONE_KEY}", background_color="#0f1020", theme_color="#0f1020",
         icons=[{"src": "/apple-touch-icon.png", "sizes": "512x512", "type": "image/png"}],
     )
 

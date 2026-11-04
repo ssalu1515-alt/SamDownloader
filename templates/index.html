@@ -455,7 +455,9 @@ if (!PHONE && !IOS) {
       ? "Works on <b>any iPhone</b>, on Wi-Fi or mobile data. You can also send the link in a message."
       : "Connect your iPhone to the <b>same Wi-Fi</b> as this computer.";
     $("phoneUrlLabel").textContent = online ? "Link:" : "Or type this into Safari:";
-    $("phoneNote").innerHTML = online
+    $("phoneNote").innerHTML = online && d.permanent
+      ? "<b>Scan once - this link never changes.</b> On the iPhone tap Share → <b>Add to Home Screen</b> to keep it like an app. It works whenever this computer is on with SamDownloader running (it can stay in the tray). Only share it with people you trust."
+      : online
       ? "Works while SamDownloader is open on this computer. The link changes when SamDownloader restarts - open this again for the new one. Only share it with people you trust."
       : "Keep SamDownloader open on this computer while you use it. If Windows asks about the firewall, click <b>Allow</b>.";
     $("onlineStop").hidden = !online;

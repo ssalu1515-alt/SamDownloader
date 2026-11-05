@@ -25,8 +25,8 @@ android {
         applicationId = "com.samdownloader.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.2.4"
+        versionCode = 7
+        versionName = "1.2.5"
         buildConfigField("String", "TG_API_ID", "\"${telegramKey["api_id"] ?: ""}\"")
         buildConfigField("String", "TG_API_HASH", "\"${telegramKey["api_hash"] ?: ""}\"")
     }

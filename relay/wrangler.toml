@@ -10,4 +10,4 @@ workers_dev = true
 
 [[kv_namespaces]]
 binding = "LINKS"
-id = "00000000000000000000000000000000"  # replaced with the real KV namespace id when deployed
+id = "07487f3f7c2d48a5a16076af08445107"  # KV namespace LINKS on the SamDownloader Cloudflare account

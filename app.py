@@ -543,7 +543,8 @@ def _start_tunnel(timeout=45):
 # address, https://<relay>/p/<id>, and forwards to whatever the tunnel's address is now.
 # This computer registers each new tunnel address with its own secret.
 
-RELAY_URL = (os.environ.get("SAMDL_RELAY") or "").rstrip("/")  # set to the deployed Worker
+# The deployed Worker (relay/, on the SamDownloader Cloudflare account); SAMDL_RELAY overrides it for tests.
+RELAY_URL = (os.environ.get("SAMDL_RELAY") or "https://samdownloader-link.samdownloader-link.workers.dev").rstrip("/")
 RELAY_FILE = os.path.join(DATA_DIR, "relay")  # this computer's link id + secret (encrypted)
 _relay = {"ok": False, "at": 0.0}
 
@@ -590,12 +591,35 @@ def _relay_register(tunnel_url):
                                          headers={"Content-Type": "application/json",
                                                   "User-Agent": f"SamDownloader/{telegram_dl.APP_VERSION}"})
             with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - our relay
-                _relay.update(ok=r.status == 200, at=time.time())
-                return _relay["ok"]
+                ok = r.status == 200
+            if ok and not _relay["ok"]:
+                _relay_reaches_us(me["id"])  # a brand-new link takes a moment to spread
+            _relay.update(ok=ok, at=time.time())
+            return ok
         except Exception as e:  # noqa: BLE001 - retried; the link still works by its tunnel address
             print(f"relay register failed ({attempt + 1}/3): {e}", flush=True)
             time.sleep(3)
     _relay["ok"] = False
+    return False
+
+
+def _relay_reaches_us(link_id, wait=75):
+    """Cloudflare spreads a newly registered link around the world within about a minute; the
+    QR code is only shown once the permanent address really reaches this computer."""
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        try:
+            req = urllib.request.Request(f"{RELAY_URL}/p/{link_id}/manifest.webmanifest",
+                                         headers={"User-Agent": "SamDownloader"})
+            with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - our relay
+                if r.headers.get("X-SamDownloader"):
+                    return True
+        except urllib.error.HTTPError as e:
+            if e.headers.get("X-SamDownloader"):  # this computer answered (403 without the key)
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(4)
     return False
 
 

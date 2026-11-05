@@ -53,7 +53,7 @@ if (-not (Test-Path $stampFile) -or (Get-Content -Raw $stampFile).Trim() -ne $pi
 # failures, so native tools run with "Continue" and are judged by their exit code instead.
 $ErrorActionPreference = "Continue"
 
-python -m pip install -q -U -r requirements.txt pywebview pystray pyinstaller
+python -m pip install -q -U --prefer-binary -r requirements.txt pywebview pystray pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
 # The Telegram API key (my.telegram.org) is built in when telegram_api.json is present.
 $tgKey = @(); if (Test-Path telegram_api.json) { $tgKey = @("--add-data", "telegram_api.json;.") } else { Write-Warning "telegram_api.json not found - Telegram sign-in will ask for an API key" }

@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 ARCH="$(uname -m)"                     # arm64 (Apple Silicon) or x86_64 (Intel)
 FF_ARCH=$([ "$ARCH" = "arm64" ] && echo arm64 || echo x64)
 
-python3 -m pip install -q -U -r requirements.txt pywebview pystray pyinstaller
+python3 -m pip install -q -U --prefer-binary -r requirements.txt pywebview pystray pyinstaller
 
 # ffmpeg/ffprobe (static builds), QuickJS for YouTube and cloudflared, bundled inside the app.
 # Each download is a fixed version checked against its SHA-256 (tools/pinned_download.sh), so a

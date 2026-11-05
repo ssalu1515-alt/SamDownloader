@@ -51,11 +51,17 @@ jobs:
         run: |
           APP=dist/SamDownloader.app/Contents/MacOS/SamDownloader
           "$APP" & PID=$!
-          for i in $(seq 1 30); do
+          # First start unpacks the app and can be slow on the Intel runners: allow 2 minutes, then
+          # fail the build if the app never answers (or exited), so a broken Mac app isn't released.
+          PORT=
+          for i in $(seq 1 120); do
+            kill -0 $PID 2>/dev/null || { echo "::error::the app exited during start-up"; exit 1; }
             PORT=$(lsof -nP -a -p $PID -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR>1{split($9,a,":"); print a[length(a)]; exit}')
-            [ -n "$PORT" ] && break; sleep 1
+            [ -n "$PORT" ] && curl -fsS "http://127.0.0.1:$PORT/api/accounts" >/dev/null 2>&1 && break
+            sleep 1
           done
-          echo "app listening on port: ${PORT:-none}"
+          echo "app answering on port ${PORT:-none} after ${i}s"
+          curl -fsS "http://127.0.0.1:$PORT/api/accounts" >/dev/null 2>&1 || { echo "::error::the app didn't answer within 2 minutes"; exit 1; }
           curl -fsS "http://127.0.0.1:$PORT/api/accounts" | head -c 200; echo
           kill $PID || true
 

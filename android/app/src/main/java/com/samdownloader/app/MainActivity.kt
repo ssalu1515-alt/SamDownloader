@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
@@ -187,6 +188,10 @@ private fun AppRoot(vm: MainViewModel) {
                     )
                 }
                 NavigationBarItem(
+                    selected = vm.tab == 3, onClick = { vm.tab = 3 },
+                    icon = { Icon(Icons.Default.DateRange, "History") }, label = { Text("History") },
+                )
+                NavigationBarItem(
                     selected = vm.tab == 2, onClick = { vm.tab = 2 },
                     icon = { Icon(Icons.Default.AccountCircle, "Accounts") }, label = { Text("Accounts") },
                 )
@@ -197,7 +202,113 @@ private fun AppRoot(vm: MainViewModel) {
             when (vm.tab) {
                 0 -> DownloadScreen(vm)
                 1 -> StatusScreen()
+                3 -> HistoryScreen(vm)
                 else -> AccountsScreen(onLogin = { loginSite = it }, onTelegram = { vm.telegramLogin = true })
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- History tab
+
+/** Every download, newest first, grouped by day; deleted files can be downloaded again. */
+@Composable
+private fun HistoryScreen(vm: MainViewModel) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val items by History.items.collectAsStateWithLifecycle()
+    var query by remember { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { scope.launch { History.refresh(ctx) } }  // files deleted meanwhile
+
+    val shown = items.filter { e ->
+        query.isBlank() || listOf(e.title, e.site, e.link).any { it.contains(query.trim(), ignoreCase = true) }
+    }
+    val dayFormat = remember { java.text.SimpleDateFormat("EEEE, d MMMM yyyy", java.util.Locale.getDefault()) }
+    val timeFormat = remember { android.text.format.DateFormat.getTimeFormat(ctx) }
+    fun dayOf(ms: Long): String {
+        val day = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+        val today = java.util.Calendar.getInstance()
+        fun same(a: java.util.Calendar, b: java.util.Calendar) =
+            a.get(java.util.Calendar.YEAR) == b.get(java.util.Calendar.YEAR) && a.get(java.util.Calendar.DAY_OF_YEAR) == b.get(java.util.Calendar.DAY_OF_YEAR)
+        val yesterday = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -1) }
+        return when { same(day, today) -> "Today"; same(day, yesterday) -> "Yesterday"; else -> dayFormat.format(java.util.Date(ms)) }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false }, containerColor = CardBg,
+            title = { Text("Clear history?") },
+            text = { Text("The list of downloads is cleared. Your downloaded videos stay in the Gallery.") },
+            confirmButton = { TextButton(onClick = { confirmClear = false; scope.launch { History.clear(ctx) } }) { Text("Clear") } },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
+        )
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("History", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("Everything you download, newest first. Deleted a video? Tap Download again.", color = Muted, fontSize = 13.sp)
+        if (items.isNotEmpty()) {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Search history...") }, singleLine = true,
+                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Clear, "Clear") } },
+            )
+        }
+        if (shown.isEmpty()) {
+            Text(if (items.isEmpty()) "Nothing downloaded yet." else "Nothing in your history matches that.", color = Muted)
+        }
+        var lastDay: String? = null
+        shown.forEach { e ->
+            val day = dayOf(e.time)
+            if (day != lastDay) {
+                lastDay = day
+                Text(day.uppercase(), color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+            }
+            HistoryRow(
+                e, timeFormat.format(java.util.Date(e.time)),
+                onAgain = { vm.url = e.link; vm.tab = 0; vm.fetch(ctx) },
+                onRemove = { scope.launch { History.remove(ctx, e.id) } },
+            )
+        }
+        if (items.isNotEmpty()) {
+            OutlinedButton(onClick = { confirmClear = true }, modifier = Modifier.fillMaxWidth()) { Text("Clear history") }
+        }
+        Credit()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HistoryRow(e: History.Entry, time: String, onAgain: () -> Unit, onRemove: () -> Unit) {
+    val ctx = LocalContext.current
+    val saved = e.uri?.let { MediaSaver.Saved(android.net.Uri.parse(it), e.mime ?: "video/*", e.location ?: "") }
+    Card(colors = CardDefaults.cardColors(containerColor = CardBg), shape = RoundedCornerShape(14.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (e.thumbnail != null) {
+                    AsyncImage(
+                        model = e.thumbnail, contentDescription = null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(96.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color.Black),
+                    )
+                    Spacer(Modifier.width(12.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(e.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row {
+                        Text(listOf(time, e.site, e.qualityLabel, if (e.size > 0) formatSize(e.size) else "")
+                            .filter { it.isNotBlank() }.joinToString(" • ") + " • ", color = Muted, fontSize = 12.sp)
+                        Text(if (e.exists) "saved" else "file deleted", color = if (e.exists) Muted else Err, fontSize = 12.sp)
+                    }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onAgain, colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("Download again") }
+                if (e.exists && saved != null) {
+                    OutlinedButton(onClick = { openFile(ctx, saved) }) { Text("Open") }
+                    OutlinedButton(onClick = { shareFile(ctx, saved) }) { Text("Share") }
+                }
+                OutlinedButton(onClick = onRemove) { Text("Remove") }
             }
         }
     }
@@ -442,7 +553,11 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
             }
             else -> {
                 dl.error?.let { Text(it, color = Err) }
-                GradientButton("Download", Modifier.fillMaxWidth()) { Engine.start(ctx, d.downloadUrl, d.title, vm.quality, d.saveName) }
+                GradientButton("Download", Modifier.fillMaxWidth()) {
+                    val label = d.options.firstOrNull { it.key == vm.quality }?.label ?: vm.quality
+                    Engine.start(ctx, d.downloadUrl, d.title, vm.quality, d.saveName,
+                        History.Meta(link = vm.url, title = d.title, thumbnail = d.thumbnail, site = d.site, qualityLabel = label))
+                }
             }
         }
     }

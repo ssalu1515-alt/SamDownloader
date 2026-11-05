@@ -276,7 +276,7 @@ object Engine {
     }
 
     /** Must be called on the main thread. */
-    fun start(ctx: Context, url: String, title: String, quality: String, saveName: String? = null) {
+    fun start(ctx: Context, url: String, title: String, quality: String, saveName: String? = null, history: History.Meta? = null) {
         if (download.value.running) return
         val app = ctx.applicationContext
         val cookies = Cookies.export(app)
@@ -295,6 +295,7 @@ object Engine {
                     }
                     download.update { it.copy(phase = Phase.PROCESSING, percent = 100f) }
                     val saved = MediaSaver.save(app, file.name) { file.inputStream() }
+                    runCatching { History.add(app, history, title, saved, file.length()) }
                     download.value = DownloadState(Phase.DONE, title, 100f, saved = saved)
                     return@launch
                 }
@@ -337,6 +338,7 @@ object Engine {
                     ?: error("Nothing was downloaded")
                 download.update { it.copy(phase = Phase.PROCESSING, percent = 100f) }
                 val saved = MediaSaver.save(app, file.name) { file.inputStream() }
+                runCatching { History.add(app, history, title, saved, file.length()) }
                 download.value = DownloadState(Phase.DONE, title, 100f, saved = saved)
             } catch (e: YoutubeDL.CanceledException) {
                 download.value = DownloadState()

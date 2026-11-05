@@ -95,7 +95,7 @@ final class MainViewController: UIViewController {
            web.host?.isEmpty == false {
             deliver("samdlOpenLink", link, query: "url")
         } else if url.host == "tab", let tab = url.pathComponents.dropFirst().first,
-                  ["download", "accounts", "settings"].contains(tab) {
+                  ["download", "history", "accounts", "settings"].contains(tab) {
             deliver("samdlTab", tab, query: "tab")
         }
     }

@@ -361,7 +361,7 @@ LOCAL_ONLY_ENDPOINTS = {"login", "logout", "open_folder", "phone_start", "online
                         "save_cookies", "storage_clear", "telegram_status", "telegram_config", "telegram_qr",
                         "telegram_phone", "telegram_code", "telegram_password", "telegram_cancel", "telegram_logout",
                         "update_install", "update_page", "phone_reset", "link_status", "desktop_settings",
-                        "desktop_settings_save", "desktop_show"}
+                        "desktop_settings_save", "desktop_show", "history_open"}
 _phone_server = None
 
 
@@ -972,7 +972,100 @@ def estimate_size(formats, duration):
     return int(total) or None
 
 
-def run_download(job_id, url, quality, save_name=None):
+# ------------------------------------------------------------------ download history
+# Every finished download is remembered (newest first, with date and time), so it can be found
+# again later - and downloaded again from its link if the file was deleted. Stored encrypted
+# like the logins, since it shows what was downloaded. Kept on this device only.
+
+HISTORY_FILE = os.path.join(DATA_DIR, "history.json")
+HISTORY_MAX = 2000
+_history_lock = threading.Lock()
+
+
+def _history_items():
+    try:
+        items = json.loads(secure_store.read_text(HISTORY_FILE) or "[]")
+        return items if isinstance(items, list) else []
+    except ValueError:
+        return []
+
+
+def _history_write(items):
+    secure_store.write_text(HISTORY_FILE, json.dumps(items[:HISTORY_MAX]))
+
+
+def history_add(meta, url, quality, path):
+    meta = meta or {}
+    thumb = str(meta.get("thumbnail") or "")
+    entry = {
+        "id": uuid.uuid4().hex,
+        "time": time.time(),
+        "link": str(meta.get("link") or url)[:2000],  # what the user pasted: used to download again
+        "title": str(meta.get("title") or os.path.basename(path))[:300],
+        "thumbnail": thumb if len(thumb) < 300_000 else "",  # Telegram thumbnails are inline images
+        "site": str(meta.get("site") or urlparse(url).netloc.removeprefix("www."))[:60],
+        "quality": quality,
+        "quality_label": str(meta.get("quality_label") or "")[:60],
+        "filename": os.path.basename(path),
+        "path": path,
+    }
+    try:
+        entry["size"] = os.path.getsize(path)
+    except OSError:
+        entry["size"] = 0
+    with _history_lock:
+        _history_write([entry] + _history_items())
+
+
+@app.get("/api/history")
+def history_list():
+    out = []
+    for e in _history_items():
+        item = dict(e, exists=bool(e.get("path")) and os.path.isfile(e["path"]))
+        if not IS_IOS:
+            item.pop("path", None)  # the iOS host saves/shares by path; nobody else needs it
+        out.append(item)
+    return jsonify(items=out)
+
+
+@app.post("/api/history/remove")
+def history_remove():
+    """Removes entries from the history (the downloaded files stay where they are)."""
+    body = request.json or {}
+    with _history_lock:
+        items = [] if body.get("all") else [e for e in _history_items() if e.get("id") != body.get("id")]
+        _history_write(items)
+    return jsonify(ok=True)
+
+
+def _history_entry(entry_id):
+    e = next((e for e in _history_items() if e.get("id") == entry_id), None)
+    return e if e and e.get("path") and os.path.isfile(e["path"]) else None
+
+
+@app.post("/api/history/open")
+def history_open():
+    """Opens a downloaded file that's still on this computer."""
+    e = _history_entry((request.json or {}).get("id"))
+    if not e:
+        return jsonify(error="This file isn't on this computer any more - use Download again."), 404
+    if IS_WINDOWS:
+        os.startfile(e["path"])  # noqa: S606 - a file SamDownloader saved
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", e["path"]])
+    return jsonify(ok=True)
+
+
+@app.get("/api/history/file/<entry_id>")
+def history_file(entry_id):
+    """The file again, for phones using the iPhone link (Save to iPhone)."""
+    e = _history_entry(entry_id)
+    if not e:
+        return "This file isn't on the computer any more - use Download again.", 404
+    return send_file(e["path"], as_attachment=True, download_name=e["filename"])
+
+
+def run_download(job_id, url, quality, save_name=None, meta=None):
     job = jobs[job_id]
     parts = {}  # filename -> [downloaded, total]  (video and audio download separately)
 
@@ -1029,6 +1122,10 @@ def run_download(job_id, url, quality, save_name=None):
                     raise RuntimeError("Nothing was downloaded from this link.")
                 path = data["requested_downloads"][0]["filepath"]
         job.update(status="done", percent=100, filepath=path, filename=os.path.basename(path))
+        try:
+            history_add(meta, url, quality, path)
+        except Exception as e:  # noqa: BLE001 - the download itself worked
+            print("couldn't add to history:", e, flush=True)
     except Exception as e:  # noqa: BLE001
         if job.get("cancel") or isinstance(e, telegram_dl.Cancelled):
             _remove_partial(parts)
@@ -1175,7 +1272,8 @@ def download():
         return jsonify(error="Please paste a link first."), 400
     job_id = uuid.uuid4().hex
     jobs[job_id] = {"status": "starting", "percent": 0}
-    threading.Thread(target=run_download, args=(job_id, url, body.get("quality", "best"), body.get("save_name")),
+    meta = body.get("meta") if isinstance(body.get("meta"), dict) else None  # title etc. for the history
+    threading.Thread(target=run_download, args=(job_id, url, body.get("quality", "best"), body.get("save_name"), meta),
                      daemon=True).start()
     return jsonify(job_id=job_id)
 

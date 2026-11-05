@@ -109,6 +109,23 @@
   .update .txt { flex: 1 1 260px; font-size: .92rem; }
   .update .txt small { display: block; color: var(--muted); margin-top: 2px; }
   .update .ubar { flex-basis: 100%; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .history { margin-top: 22px; }
+  .history-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 6px; }
+  .history-head .label { margin: 0; flex: 1 1 auto; }
+  .history-head .label span { color: var(--muted); font-weight: 400; }
+  .history-head input { flex: 1 1 180px; max-width: 260px; padding: 8px 12px; font-size: .85rem; }
+  .history-day { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; margin: 14px 2px 6px; }
+  .h-item { display: flex; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px; margin-bottom: 8px; }
+  .h-item img, .h-item .h-noimg { width: 96px; height: 54px; border-radius: 8px; object-fit: cover; background: #000; flex: 0 0 auto; }
+  .h-item .h-main { flex: 1 1 auto; min-width: 0; }
+  .h-item .h-title { font-size: .92rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .h-item .h-meta { color: var(--muted); font-size: .78rem; margin-top: 3px; }
+  .h-item .h-gone { color: var(--err); }
+  .h-item .h-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+  .h-item .h-actions button { padding: 5px 10px; font-size: .75rem; }
+  .history-empty { color: var(--muted); font-size: .85rem; }
+  @media (max-width: 520px) { .h-item img, .h-item .h-noimg { width: 72px; height: 40px; } }
   .bg-settings { display: block; margin: 10px 0 6px; }
   .bg-settings label { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0; cursor: pointer; }
   .bg-settings input { margin-top: 3px; accent-color: var(--accent); }
@@ -160,6 +177,16 @@
     <div id="status" class="status"></div>
     <button id="fixBtn" class="fix" hidden></button>
     <button id="shareBtn" class="fix ghost" hidden>Share</button>
+  </div>
+
+  <div class="history" id="historyBox">
+    <div class="history-head">
+      <p class="label">History <span id="historyCount"></span></p>
+      <input id="historySearch" type="search" placeholder="Search history..." autocomplete="off">
+      <button class="ghost small" id="historyClear">Clear history</button>
+    </div>
+    <div id="historyList"></div>
+    <p class="history-empty" id="historyEmpty">Nothing downloaded yet. Everything you download shows up here with its date and time, so you can find it or download it again later.</p>
   </div>
 
   <div class="accounts" id="accountsBox" hidden>
@@ -270,6 +297,7 @@ let quality = "best";
 let options = [];
 let downloadUrl = null;  // what to download (a Spotify link resolves to its YouTube match)
 let saveName = null;     // file name suggested by the server (e.g. "Alpha - Official Trailer")
+let lookedUp = {};       // title, thumbnail etc. of the looked-up video, for the download history
 
 function setStatus(text, cls = "", action = null) {
   $("status").textContent = text; $("status").className = "status " + cls;
@@ -555,6 +583,7 @@ async function fetchInfo() {
     $("note").textContent = d.note || ""; $("note").hidden = !d.note;
     downloadUrl = d.download_url || url;
     saveName = d.save_name || null;
+    lookedUp = { link: url, title: d.title, thumbnail: d.thumbnail || "", site: d.site || "" };
     options = d.options || [];
     quality = d.default || "best";
     setKind(quality === "mp3" || !options.some(o => o.kind === "mp4") ? "mp3" : "mp4");
@@ -593,7 +622,9 @@ $("dlBtn").onclick = async () => {
   $("dlBtn").disabled = true; $("barWrap").hidden = false; $("bar").style.width = "0";
   setStatus("Starting download...");
   try {
-    const r = await fetch("/api/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, quality, save_name: saveName }) });
+    const label = (options.find(o => o.key === quality) || {}).label || (quality === "mp3" ? "MP3" : quality);
+    const meta = Object.assign({}, lookedUp, { quality_label: label });  // for the download history
+    const r = await fetch("/api/download", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, quality, save_name: saveName, meta }) });
     const d = await readJson(r);
     if (!r.ok) throw new Error(d.error);
     poll(d.job_id);
@@ -609,6 +640,7 @@ async function poll(id) {
   else if (j.status === "processing") setStatus(quality === "mp3" && !IOS ? "Converting to MP3..." : "Finishing MP4 file...");
   else if (j.status === "done") {
     $("dlBtn").disabled = false;
+    loadHistory();
     if (IOS) {
       setStatus("Done! Saved in Files → SamDownloader.", "ok");
       const isVideo = /\.(mp4|mov|m4v)$/i.test(j.filename);
@@ -629,6 +661,73 @@ async function poll(id) {
   } else if (j.status === "error") { setStatus(j.error, "err", j.action); $("dlBtn").disabled = false; return; }
   setTimeout(() => poll(id), 700);
 }
+
+// ---- Download history: newest first, grouped by day, with Download again / Open / Remove.
+let historyItems = [];
+const dayName = t => {
+  const d = new Date(t * 1000), today = new Date(), y = new Date(); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+};
+const timeOf = t => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+async function loadHistory() {
+  try { historyItems = (await (await fetch("/api/history")).json()).items || []; } catch { return; }
+  renderHistory();
+}
+
+function historyButton(text, onclick, ghost = true) {
+  const b = document.createElement("button");
+  b.className = ghost ? "ghost small" : "small"; b.textContent = text; b.onclick = onclick;
+  return b;
+}
+
+function renderHistory() {
+  const q = $("historySearch").value.trim().toLowerCase();
+  const list = historyItems.filter(e => !q || [e.title, e.site, e.filename, e.link].join(" ").toLowerCase().includes(q));
+  $("historyCount").textContent = historyItems.length ? `- ${historyItems.length} download${historyItems.length === 1 ? "" : "s"}` : "";
+  $("historyClear").hidden = !historyItems.length;
+  $("historySearch").hidden = !historyItems.length;
+  $("historyEmpty").hidden = list.length > 0;
+  $("historyEmpty").textContent = historyItems.length ? "Nothing in your history matches that." :
+    "Nothing downloaded yet. Everything you download shows up here with its date and time, so you can find it or download it again later.";
+  const box = $("historyList"); box.innerHTML = "";
+  let day = null;
+  for (const e of list) {
+    const d = dayName(e.time);
+    if (d !== day) { day = d; const h = document.createElement("div"); h.className = "history-day"; h.textContent = d; box.appendChild(h); }
+    const row = document.createElement("div"); row.className = "h-item";
+    if (e.thumbnail) { const img = document.createElement("img"); img.src = e.thumbnail; img.alt = ""; img.loading = "lazy"; img.onerror = () => { img.className = "h-noimg"; img.removeAttribute("src"); }; row.appendChild(img); }
+    else { const n = document.createElement("div"); n.className = "h-noimg"; row.appendChild(n); }
+    const main = document.createElement("div"); main.className = "h-main";
+    const t = document.createElement("div"); t.className = "h-title"; t.textContent = e.title; t.title = e.title; main.appendChild(t);
+    const m = document.createElement("div"); m.className = "h-meta";
+    m.textContent = [timeOf(e.time), e.site, e.quality_label, fmtSize(e.size)].filter(Boolean).join(" • ") + " • ";
+    const st = document.createElement("span"); st.className = e.exists ? "" : "h-gone";
+    st.textContent = e.exists ? (PHONE ? "on the computer" : "saved") : "file deleted";
+    m.appendChild(st); main.appendChild(m);
+    const a = document.createElement("div"); a.className = "h-actions";
+    a.appendChild(historyButton("Download again", () => {
+      $("url").value = e.link; window.scrollTo({ top: 0, behavior: "smooth" }); fetchInfo();
+    }, false));
+    if (e.exists && !PHONE && !IOS) a.appendChild(historyButton("Open", async () => {
+      const d = await api("/api/history/open", { id: e.id }); if (!d._ok) setStatus(d.error, "err");
+    }));
+    if (e.exists && PHONE) a.appendChild(historyButton("Save to iPhone", () => { location.href = "/api/history/file/" + e.id; }));
+    a.appendChild(historyButton("Copy link", () => navigator.clipboard && navigator.clipboard.writeText(e.link).then(() => setStatus("Link copied.", "ok"))));
+    a.appendChild(historyButton("Remove", async () => {
+      await api("/api/history/remove", { id: e.id }); historyItems = historyItems.filter(x => x.id !== e.id); renderHistory();
+    }));
+    main.appendChild(a); row.appendChild(main); box.appendChild(row);
+  }
+}
+$("historySearch").addEventListener("input", renderHistory);
+$("historyClear").onclick = async () => {
+  if (!confirm("Clear the whole download history? Your downloaded files stay where they are.")) return;
+  await api("/api/history/remove", { all: true }); historyItems = []; renderHistory();
+};
+loadHistory();
 </script>
 </body>
 </html>

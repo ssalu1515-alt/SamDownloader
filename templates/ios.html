@@ -126,6 +126,17 @@
   .update .txt { flex: 1 1 180px; font-size: 14px; line-height: 1.35; margin-right: 8px; }
   .update .txt small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
   .update .btn + .btn { margin-left: 6px; }
+  .h-search { width: 100%; box-sizing: border-box; margin: 12px 0 4px; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 15px; }
+  .h-item { margin-bottom: 10px; }
+  .h-item .h-top { display: flex; align-items: center; }
+  .h-item img { width: 88px; height: 50px; object-fit: cover; border-radius: 8px; background: #000; margin-right: 12px; flex: 0 0 auto; }
+  .h-item .h-main { min-width: 0; flex: 1 1 auto; }
+  .h-item .h-title { font-weight: 600; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; margin-bottom: 3px; }
+  .h-item .h-gone { color: var(--err); }
+  .h-item .h-actions { display: flex; flex-wrap: wrap; margin: 8px -3px -3px; }
+  .h-item .h-actions .btn { margin: 3px; }
+  #historyClear { margin-top: 14px; }
 </style>
 </head>
 <body>
@@ -289,8 +300,19 @@
   <div class="credit">Developed by <b>SA Brothers</b></div>
 </section>
 
+<!-- ============================================================ History -->
+<section class="screen" id="tab-history" hidden>
+  <h2>History</h2>
+  <div class="muted small">Everything you download, newest first. Deleted a video? Tap <b>Download again</b>.</div>
+  <input id="historySearch" type="search" placeholder="Search history..." autocomplete="off" class="h-search" hidden>
+  <div id="historyList"></div>
+  <div class="muted small" id="historyEmpty">Nothing downloaded yet.</div>
+  <button class="btn outline full" id="historyClear" hidden>Clear history</button>
+</section>
+
 <nav class="tabbar">
   <button data-tab="download" class="on"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18l-1.4 1.4L11 3.8V15h2V3.8l.4-.4L12 2zm7 9h-4l-3 3-3-3H5l7 7 7-7z" transform="translate(0 -1)"/></svg>Download</button>
+  <button data-tab="history"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 00-9 9H1l3.9 3.9.1.1L9 12H6a7 7 0 112 4.9l-1.4 1.4A9 9 0 1013 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12z"/></svg>History</button>
   <button data-tab="accounts"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 3a3 3 0 110 6 3 3 0 010-6zm0 14.2a7.2 7.2 0 01-6-3.2c.03-2 4-3.1 6-3.1s5.97 1.1 6 3.1a7.2 7.2 0 01-6 3.2z"/></svg>Accounts</button>
   <button data-tab="settings"><svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 000-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 00-1.7-1L15 3.3h-4l-.4 2.6a7.3 7.3 0 00-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 000 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5L19.4 13zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z" transform="translate(-1 0)"/></svg>Settings</button>
 </nav>
@@ -342,13 +364,14 @@ function saveSettings() {
 
 // ------------------------------------------------------------ tabs
 function showTab(name) {
-  ["download", "accounts", "settings"].forEach(function (t) { $("tab-" + t).hidden = t !== name; });
+  ["download", "history", "accounts", "settings"].forEach(function (t) { $("tab-" + t).hidden = t !== name; });
   Array.prototype.forEach.call(document.querySelectorAll(".tabbar button"), function (b) {
     b.classList.toggle("on", b.getAttribute("data-tab") === name);
   });
   window.scrollTo(0, 0);
   if (name === "accounts") loadAccounts();
   if (name === "settings") loadStorage();
+  if (name === "history") loadHistory();
 }
 Array.prototype.forEach.call(document.querySelectorAll(".tabbar button"), function (b) {
   b.onclick = function () { showTab(b.getAttribute("data-tab")); };
@@ -447,7 +470,10 @@ function startDownload() {
   if (!details || !quality || job) return;
   resetResult(); $("dlIdle").hidden = true; $("dlRunning").hidden = false;
   $("barFill").style.width = "0%"; $("dlText").textContent = "Starting...";
-  api("/api/download", { url: details.download_url, quality: quality, save_name: details.save_name }).then(function (d) {
+  var opt = details.options.filter(function (o) { return o.key === quality; })[0];
+  var meta = { link: $("url").value, title: details.title, thumbnail: details.thumbnail || "", site: details.site || "",
+               quality_label: opt ? opt.label : quality };  // for the download history
+  api("/api/download", { url: details.download_url, quality: quality, save_name: details.save_name, meta: meta }).then(function (d) {
     if (!d._ok) return finish({ status: "error", error: d.error });
     job = d.job_id;
     native({ action: "job", id: job, title: details.title });
@@ -677,6 +703,61 @@ function checkUpdate() {
 $("updateBtn").onclick = function () { if (updatePage) native({ action: "openURL", url: updatePage }); };
 $("updateLater").onclick = function () { $("updateBox").hidden = true; };
 checkUpdate();
+
+// ------------------------------------------------------------ history tab
+var historyItems = [];
+function dayName(t) {
+  var d = new Date(t * 1000), today = new Date(), y = new Date(); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+function timeOf(t) { return new Date(t * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); }
+function loadHistory() {
+  fetch("/api/history").then(function (r) { return r.json(); })
+    .then(function (d) { historyItems = d.items || []; renderHistory(); }).catch(function () {});
+}
+function hButton(text, cls, onclick) {
+  var b = document.createElement("button"); b.className = "btn sm " + cls; b.textContent = text; b.onclick = onclick; return b;
+}
+function renderHistory() {
+  var q = $("historySearch").value.trim().toLowerCase();
+  var list = historyItems.filter(function (e) {
+    return !q || [e.title, e.site, e.filename, e.link].join(" ").toLowerCase().indexOf(q) >= 0;
+  });
+  $("historySearch").hidden = !historyItems.length; $("historyClear").hidden = !historyItems.length;
+  $("historyEmpty").hidden = list.length > 0;
+  $("historyEmpty").textContent = historyItems.length ? "Nothing in your history matches that." : "Nothing downloaded yet.";
+  var box = $("historyList"); box.innerHTML = ""; var day = null;
+  list.forEach(function (e) {
+    var dn = dayName(e.time);
+    if (dn !== day) { day = dn; var h = document.createElement("div"); h.className = "group-title"; h.textContent = dn; box.appendChild(h); }
+    var row = document.createElement("div"); row.className = "card h-item";
+    var top = document.createElement("div"); top.className = "h-top";
+    if (e.thumbnail) { var img = document.createElement("img"); img.src = e.thumbnail; img.alt = ""; top.appendChild(img); }
+    var main = document.createElement("div"); main.className = "h-main";
+    var t = document.createElement("div"); t.className = "h-title"; t.textContent = e.title; main.appendChild(t);
+    var m = document.createElement("div"); m.className = "muted small";
+    m.textContent = [timeOf(e.time), e.site, e.quality_label, fmtSize(e.size)].filter(Boolean).join(" • ") + " • ";
+    var st = document.createElement("span"); st.className = e.exists ? "" : "h-gone"; st.textContent = e.exists ? "saved" : "file deleted";
+    m.appendChild(st); main.appendChild(m); top.appendChild(main); row.appendChild(top);
+    var a = document.createElement("div"); a.className = "h-actions";
+    a.appendChild(hButton("Download again", "", function () { showTab("download"); $("url").value = e.link; fetchInfo(); }));
+    if (e.exists && e.path) {
+      var isVideo = /\.(mp4|mov|m4v)$/i.test(e.filename);
+      a.appendChild(hButton(isVideo ? "Save to Photos" : "Share", "outline", function () { native({ action: isVideo ? "save" : "share", path: e.path }); }));
+    }
+    a.appendChild(hButton("Remove", "outline", function () {
+      api("/api/history/remove", { id: e.id }); historyItems = historyItems.filter(function (x) { return x.id !== e.id; }); renderHistory();
+    }));
+    row.appendChild(a); box.appendChild(row);
+  });
+}
+$("historySearch").addEventListener("input", renderHistory);
+$("historyClear").onclick = function () {
+  if (!confirm("Clear the whole download history? Your downloaded files stay in the Files app.")) return;
+  api("/api/history/remove", { all: true }); historyItems = []; renderHistory();
+};
 
 saveSettings();  // tell the app the current settings
 native({ action: "ready" });

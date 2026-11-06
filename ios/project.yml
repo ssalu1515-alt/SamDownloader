@@ -33,8 +33,8 @@ targets:
       path: SamDownloader/Info.plist
       properties:
         CFBundleDisplayName: SamDownloader
-        CFBundleShortVersionString: "1.2.5"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "1.2.6"
+        CFBundleVersion: "9"
         # samdownloader://download?url=… opens a link (used by the share extension)
         CFBundleURLTypes:
           - CFBundleURLName: com.samdownloader.ios
@@ -58,8 +58,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.samdownloader.ios
         PRODUCT_NAME: SamDownloader
-        MARKETING_VERSION: "1.2.5"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "1.2.6"
+        CURRENT_PROJECT_VERSION: "8"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"
         SWIFT_OBJC_BRIDGING_HEADER: SamDownloader/SamDownloader-Bridging-Header.h
@@ -90,8 +90,8 @@ targets:
       path: ShareExtension/Info.plist
       properties:
         CFBundleDisplayName: SamDownloader
-        CFBundleShortVersionString: "1.2.5"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "1.2.6"
+        CFBundleVersion: "9"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -103,7 +103,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.samdownloader.ios.share
         PRODUCT_NAME: ShareExtension
-        MARKETING_VERSION: "1.2.5"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "1.2.6"
+        CURRENT_PROJECT_VERSION: "8"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.0"

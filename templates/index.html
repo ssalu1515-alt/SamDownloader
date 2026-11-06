@@ -454,7 +454,9 @@ $("updateBtn").onclick = async () => {
   showUpdate(await api("/api/update/install", {}));
 };
 $("updateLater").onclick = () => { updateDismissed = true; $("updateBox").hidden = true; };
-if ({{ "false" if phone or ios else "true" }}) { checkUpdate(); setInterval(checkUpdate, 60 * 60 * 1000); }  // on the computer only
+// On the computer only. Every 5 minutes: the engine only asks GitHub every 30 minutes (2 minutes
+// after a failed try), so on a patchy connection the banner still shows up soon after it works.
+if ({{ "false" if phone or ios else "true" }}) { checkUpdate(); setInterval(checkUpdate, 5 * 60 * 1000); }
 function fmtTime(s) { if (!s) return ""; s = Math.round(s); const m = Math.floor(s / 60); return m + ":" + String(s % 60).padStart(2, "0"); }
 
 const IOS = {{ "true" if ios else "false" }};  // running inside the SamDownloader iOS app

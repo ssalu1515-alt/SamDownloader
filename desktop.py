@@ -264,6 +264,7 @@ def main():
     _remember_instance(port)
     desktop = Desktop()
     core.DESKTOP = desktop
+    core.updater.QUIT_HANDLER = desktop.quit  # updates close the window cleanly before installing
     core.start_background_services()  # brings back the iPhone link, reconnects it if it drops
     desktop.window = webview.create_window(
         "SamDownloader - HD Video & Status Downloader",

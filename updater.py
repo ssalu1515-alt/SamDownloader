@@ -182,7 +182,18 @@ def _swap_mac_app(dmg, folder):
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+QUIT_HANDLER = None  # desktop.py: closes the window like "Quit" in the tray, so the app ends cleanly
+
+
 def _quit():
+    """Ends the app so the installer / Mac swap can replace it. The window is closed properly first:
+    killing the process while the Windows window library still runs shows a "stopped working" report."""
+    if QUIT_HANDLER:
+        try:
+            QUIT_HANDLER()
+            time.sleep(10)  # the app normally ends well within this; if not, end it below
+        except Exception as e:  # noqa: BLE001
+            print("clean quit failed:", e, flush=True)
     try:
         atexit._run_exitfuncs()  # stops the iPhone-link connector etc.
     finally:

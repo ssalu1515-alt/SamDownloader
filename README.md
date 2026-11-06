@@ -6,6 +6,19 @@ Paste (or share) a video link and download it in HD. Works with YouTube, Instagr
 Facebook, TikTok, Snapchat, LinkedIn, X, Pinterest, Reddit, Vimeo and 1800+ more sites
 (powered by yt-dlp). The Android app also saves WhatsApp statuses.
 
+**Download history (1.2.5+):** every app keeps a History (newest first, grouped by day, with
+the time): search it, open or share files still on the device, and **Download again** anything
+that was deleted. Kept on the device only (encrypted on Windows/Mac).
+
+**Permanent iPhone link (1.2.4+):** the Windows/Mac app can keep running in the tray / menu bar
+and start with the computer; its iPhone link has a fixed address from the Cloudflare Worker in
+`relay/` (https://samdownloader-link.samdownloader-link.workers.dev), so a QR code scanned once
+keeps working after restarts and reconnects.
+
+**Security (1.2.3+):** the local engine only accepts commands from SamDownloader's own window
+(per-session secret + Host check), saved logins are encrypted (DPAPI / Keychain), and build
+downloads are pinned and SHA-256 checked.
+
 **Automatic updates (1.2.2+):** each app checks the public downloads page for a newer version
 and offers it: Windows and Mac install it and reopen, Android downloads it and asks to **Install**,
 iPhone opens the download page. To ship an update: bump the version, build, create the GitHub

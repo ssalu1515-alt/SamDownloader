@@ -177,7 +177,7 @@
       <div class="muted small" id="vMeta" style="margin-top:6px"></div>
       <div class="note" id="vNote" style="margin-top:10px" hidden></div>
       <div style="margin-top:12px"><div class="switch" id="kinds">
-        <button data-kind="mp4" class="on">MP4 Video</button><button data-kind="mp3">Audio</button>
+        <button data-kind="mp4" class="on">MP4 Video</button><button data-kind="mp3">Audio</button><button data-kind="photo" hidden>Photos</button>
       </div></div>
       <div class="muted tiny" id="qLabel" style="margin:10px 0 6px">Quality</div>
       <div class="qualities" id="qualities"></div>
@@ -425,8 +425,10 @@ function showVideo(d) {
   $("vMeta").textContent = [d.site, d.uploader, fmtTime(d.duration), d.max_height ? "up to " + d.max_height + "p" : ""]
     .filter(Boolean).join(" • ");
   $("vNote").textContent = d.note || ""; $("vNote").hidden = !d.note;
-  var hasVideo = d.options.some(function (o) { return o.kind === "mp4"; });
-  kind = d.default === "mp3" || !hasVideo ? "mp3" : settings.kind;
+  var has = function (k) { return d.options.some(function (o) { return o.kind === k; }); };
+  // Photo posts (Instagram) only have the Photos choice; videos have MP4 and audio.
+  Array.prototype.forEach.call($("kinds").children, function (b) { b.hidden = !has(b.getAttribute("data-kind")); });
+  kind = has("photo") ? "photo" : d.default === "mp3" || !has("mp4") ? "mp3" : settings.kind;
   quality = pickQuality(kind);
   resetResult(); renderQualities(); $("video").hidden = false;
 }
@@ -435,7 +437,7 @@ function showVideo(d) {
 function pickQuality(k) {
   var opts = details.options.filter(function (o) { return o.kind === k; });
   if (!opts.length) return null;
-  if (k === "mp3") return opts[0].key;
+  if (k === "mp3" || k === "photo") return opts[0].key;
   if (settings.quality === "best") return opts[0].key;
   var want = +settings.quality, best = null;
   opts.forEach(function (o) {
@@ -447,7 +449,7 @@ function pickQuality(k) {
 
 function renderQualities() {
   Array.prototype.forEach.call($("kinds").children, function (b) { b.classList.toggle("on", b.getAttribute("data-kind") === kind); });
-  $("qLabel").textContent = kind === "mp3" ? "Audio" : "Quality";
+  $("qLabel").textContent = kind === "mp3" ? "Audio" : kind === "photo" ? "Original quality" : "Quality";
   var box = $("qualities"); box.innerHTML = "";
   details.options.filter(function (o) { return o.kind === kind; }).forEach(function (o) {
     var b = document.createElement("button"); b.className = "q" + (o.key === quality ? " on" : "");
@@ -501,11 +503,12 @@ function finish(p) {
   if (wasJob) native({ action: "job", id: null });
   $("dlRunning").hidden = true;
   if (p.status === "done") {
-    saved = p.filepath;
+    saved = p.filepaths || [p.filepath];
     $("dlDone").hidden = false;
     $("photosBtn").hidden = kind === "mp3";
     $("doneText").textContent = "Done! Saved to Files → SamDownloader";
-    if (settings.autoPhotos && kind !== "mp3") native({ action: "save", path: saved });
+    if (p.count > 1) $("doneText").textContent = "Done! Saved " + p.count + " files to Files → SamDownloader";
+    if (settings.autoPhotos && kind !== "mp3") saveToPhotos();
   } else {
     $("dlIdle").hidden = false;
     if (p.status === "error") {
@@ -544,9 +547,10 @@ $("clearBtn").onclick = function () {
 };
 $("url").addEventListener("input", function () { $("clearBtn").hidden = !$("url").value; });
 $("url").addEventListener("keydown", function (e) { if (e.key === "Enter") { $("url").blur(); fetchInfo(); } });
-$("openBtn").onclick = function () { if (saved) native({ action: "open", path: saved }); };
-$("shareBtn").onclick = function () { if (saved) native({ action: "share", path: saved }); };
-$("photosBtn").onclick = function () { if (saved) native({ action: "save", path: saved }); };
+$("openBtn").onclick = function () { if (saved) native({ action: "open", path: saved[0] }); };
+$("shareBtn").onclick = function () { if (saved) native({ action: "share", path: saved[0] }); };
+function saveToPhotos() { (saved || []).forEach(function (path) { native({ action: "save", path: path }); }); }
+$("photosBtn").onclick = saveToPhotos;
 
 // Replies from the iPhone app
 window.samdlPasted = function (text) {

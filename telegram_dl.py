@@ -20,7 +20,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-APP_VERSION = "1.2.6"
+APP_VERSION = "1.2.7"
 
 try:  # Windows/Mac/iPhone apps; Android's bundled helper has no secure_store (its storage is private)
     import secure_store as _secure

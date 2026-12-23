@@ -4,6 +4,7 @@ Powered by yt-dlp (supports YouTube, Instagram, Facebook, TikTok, Snapchat,
 LinkedIn, X/Twitter, Pinterest, Reddit, Vimeo, Dailymotion and 1800+ more).
 """
 import atexit
+import base64
 import io
 import os
 import shutil
@@ -15,6 +16,8 @@ import json
 import re
 import secrets
 import socket
+import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
@@ -155,6 +158,159 @@ def site_for_url(url):
     return None
 
 
+# ------------------------------------------------------------------ instagram
+# Instagram's Share button gives links yt-dlp doesn't know (instagram.com/share/..., and
+# instagram.com/s/... for story highlights), and photo posts make yt-dlp stop with
+# "There is no video in this post": the photos are downloaded straight from Instagram instead.
+
+_IG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+_IG_ITEM_RE = re.compile(r"instagram\.com/(?:[^/?#]+/)?(?:p|reels?|tv|stories)/", re.I)
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+
+def _is_instagram(url):
+    host = urlparse(url).netloc.lower().split(":")[0]
+    return host == "instagram.com" or host.endswith(".instagram.com")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def resolve_link(url):
+    """The link yt-dlp understands for an Instagram share link; other links unchanged."""
+    if not _is_instagram(url):
+        return url
+    parts = [p for p in urlparse(url).path.split("/") if p]
+    if len(parts) >= 2 and parts[0] == "s":  # /s/<base64 of "highlight:<id>">?story_media_id=...
+        code = parts[1]
+        try:
+            decoded = base64.urlsafe_b64decode(code + "=" * (-len(code) % 4)).decode()
+        except Exception:  # noqa: BLE001
+            return url
+        kind, _, ident = decoded.partition(":")
+        if kind == "highlight" and ident.isdigit():
+            media = re.search(r"story_media_id=(\d+)", url)
+            return (f"https://www.instagram.com/stories/highlights/{ident}/"
+                    + (f"?story_media_id={media.group(1)}" if media else ""))
+        return url
+    if parts and parts[0] == "share":  # redirects to the post / reel
+        opener = urllib.request.build_opener(_NoRedirect)
+        current = url
+        for _ in range(6):
+            try:
+                with opener.open(urllib.request.Request(current, headers={"User-Agent": _BROWSER_UA}), timeout=15) as r:
+                    page = r.read(400_000).decode("utf-8", "replace")
+                m = re.search(r'<link rel="canonical" href="([^"]+)"', page) or \
+                    re.search(r'property="og:url" content="([^"]+)"', page)
+                return m.group(1) if m and _IG_ITEM_RE.search(m.group(1)) else current
+            except urllib.error.HTTPError as e:
+                loc = e.headers.get("Location")
+                if e.code not in (301, 302, 303, 307, 308) or not loc:
+                    return current
+                current = urllib.parse.urljoin(current, loc)
+                nxt = re.search(r"[?&]next=([^&]+)", current)
+                if "/accounts/login" in current and nxt:  # login wall: the post is in ?next=
+                    return urllib.parse.urljoin("https://www.instagram.com", urllib.parse.unquote(nxt.group(1)))
+                if _IG_ITEM_RE.search(current):
+                    return current
+            except Exception:  # noqa: BLE001 - offline etc.: let yt-dlp report it
+                return url
+    return url
+
+
+def story_shortcode(url):
+    """For a highlight link that points at one story: that story's id as yt-dlp names it."""
+    m = re.search(r"instagram\.com/stories/highlights/\d+/?\?story_media_id=(\d+)", url)
+    if not m:
+        return None
+    n, out = int(m.group(1)), ""
+    while n:
+        n, r = divmod(n, 64)
+        out = _IG_ALPHABET[r] + out
+    return out or None
+
+
+def link_opts(url, opts):
+    """Adds what a particular link needs to yt-dlp's options."""
+    code = story_shortcode(url)
+    if code:
+        opts["match_filter"] = yt_dlp.utils.match_filter_func(f"id={code}")
+    return opts
+
+
+def is_photo_post_error(err, url):
+    low = str(err).lower()
+    return _is_instagram(url) and ("there is no video in this post" in low or "no video formats found" in low)
+
+
+def _image_score(t):
+    if t.get("width"):
+        return t["width"] * (t.get("height") or t["width"])
+    m = re.search(r"stp=[^&]*?_[ps](\d+)x(\d+)", t.get("url", ""))
+    return int(m.group(1)) * int(m.group(2)) if m else 10 ** 8  # no size in the link: the original
+
+
+def instagram_media(url):
+    """(info, [{"url", "ext", "kind"}]) for an Instagram post whose items are (some of them) photos."""
+    opts = link_opts(url, base_opts())
+    opts["ignore_no_formats_error"] = True
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        data = ydl.extract_info(url, download=False, process=False)
+    items = list(data.get("entries") or []) if data.get("_type") == "playlist" else [data]
+    media = []
+    for item in items:
+        if not item:
+            continue
+        videos = [f for f in item.get("formats") or []
+                  if f.get("url") and not f.get("manifest_url") and not str(f.get("format_id", "")).startswith("dash")]
+        if videos:
+            best = max(videos, key=lambda f: (f.get("width") or 0) * (f.get("height") or 0))
+            media.append({"url": best["url"], "ext": "mp4", "kind": "video"})
+            continue
+        thumbs = [t for t in item.get("thumbnails") or [] if t.get("url")]
+        if thumbs:
+            best = max(thumbs, key=_image_score)["url"]
+            ext = os.path.splitext(urlparse(best).path)[1].lstrip(".").lower() or "jpg"
+            media.append({"url": best, "ext": ext if ext in ("jpg", "jpeg", "png", "webp", "heic") else "jpg",
+                          "kind": "photo"})
+    return data, media
+
+
+def media_label(media):
+    photos = sum(1 for m in media if m["kind"] == "photo")
+    if photos == len(media):
+        return "Photo" if photos == 1 else f"{photos} photos"
+    return f"{len(media)} items ({photos} photo{'s' if photos != 1 else ''})"
+
+
+def _download_media(job, url, save_name):
+    """Saves an Instagram photo post's photos (and the videos among them) to DOWNLOAD_DIR."""
+    data, media = instagram_media(url)
+    if not media:
+        raise RuntimeError("No photo or video was found in this post.")
+    channel = data.get("channel") or ""
+    title = f"Post by {channel}" if channel else (data.get("title") or "Instagram post")
+    base = save_name or f"{title} [{data.get('id') or uuid.uuid4().hex[:8]}]"
+    base = re.sub(r'[\\/:*?"<>|]+', " ", base).strip()[:150]
+    headers = {"User-Agent": _BROWSER_UA, "Referer": "https://www.instagram.com/"}
+    paths = []
+    for i, m in enumerate(media):
+        if job.get("cancel"):
+            raise yt_dlp.utils.DownloadCancelled("Cancelled")
+        name = base + (f" {i + 1}" if len(media) > 1 else "") + "." + m["ext"]
+        path = os.path.join(DOWNLOAD_DIR, name)
+        with urllib.request.urlopen(urllib.request.Request(m["url"], headers=headers), timeout=60) as r, \
+                open(path + ".part", "wb") as out:
+            shutil.copyfileobj(r, out)
+        os.replace(path + ".part", path)
+        paths.append(path)
+        job.update(status="downloading", percent=round((i + 1) * 100 / len(media), 1), speed="", eta="")
+    return paths
+
+
 def friendly_error(err, url=""):
     """Returns (message, action). action is e.g. 'login:youtube' when signing in would fix it."""
     if isinstance(err, telegram_dl.TelegramError):
@@ -163,10 +319,19 @@ def friendly_error(err, url=""):
     low = msg.lower()
     site = site_for_url(url)
     login = f"login:{site}" if site else None
-    if "not a bot" in low or "confirm you" in low:
+    bot_check = "not a bot" in low or "confirm you" in low or "confirm that you" in low
+    if bot_check and (site == "youtube" or "[youtube" in low):
         return ("YouTube is asking to confirm you're not a bot. This happens when an internet "
                 "connection has downloaded a lot. Sign in to YouTube once and try again, "
                 "or wait a few hours.", "login:youtube")
+    if bot_check:
+        name = SITES[site]["name"] if site else "This site"
+        return (f"{name} wants to check that you're not a robot. Sign in to {name} once and try again, "
+                "or wait a while."), login
+    if is_photo_post_error(err, url):
+        return "This post has no video. Look it up again to download its photos.", None
+    if "empty media response" in low:
+        return "Instagram didn't show this post. If it's private, sign in to Instagram and try again.", login
     if "[drm]" in low or "drm protection" in low or "drm protected" in low:
         return ("This site protects its videos with DRM (copy protection), so they can't be downloaded. "
                 "Netflix, Disney+, Prime Video and Apple Music work this way too."), None
@@ -735,16 +900,67 @@ def restore_link():
             _start_tunnel()
 
 
+def _answers(url):
+    """True if SamDownloader answers at url, False if something else answers (e.g. the relay's
+    "computer is offline" page), None if nothing could be reached at all."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "SamDownloader"})
+        with urllib.request.urlopen(req, timeout=15) as r:  # noqa: S310 - our relay / tunnel
+            return bool(r.headers.get("X-SamDownloader"))
+    except urllib.error.HTTPError as e:
+        return bool(e.headers.get("X-SamDownloader"))
+    except Exception:  # noqa: BLE001 - no connection / name not found
+        return None
+
+
+def _link_alive():
+    """Whether phones can really reach this computer through the online link. False only when
+    the internet works but the link doesn't, so a bad connection never counts as a dead link."""
+    if _relay["ok"]:  # the way the iPhone comes in: relay -> tunnel -> here
+        alive = _answers(f"{RELAY_URL}/p/{_relay_identity()['id']}/manifest.webmanifest")
+        if alive is not None:
+            return alive
+    if _answers(f"{_tunnel['url']}/manifest.webmanifest"):
+        return True
+    return False if _answers(RELAY_URL or "https://www.cloudflare.com") is not None else None
+
+
+HEALTH_EVERY = 60  # seconds between checks that the online link really works
+HEALTH_FAILS = 3  # failed checks in a row before the link is rebuilt
+
+
 def _watchdog():
+    fails, checked, last = 0, time.time(), time.time()
     while True:
         time.sleep(20)
+        now = time.time()
+        woke = now - last > 120  # the computer slept: the old tunnel is usually gone
+        last = now
         try:
-            if load_settings()["link"] == "online" and not (_tunnel["proc"] and _tunnel["proc"].poll() is None):
+            if load_settings()["link"] != "online":
+                fails = 0
+                continue
+            if not (_tunnel["proc"] and _tunnel["proc"].poll() is None):
                 print("online link dropped - reconnecting", flush=True)
                 _start_phone_server()
                 with _tunnel_lock:
                     _start_tunnel()
-            elif _tunnel["url"] and RELAY_URL and (not _relay["ok"] or time.time() - _relay["at"] > 6 * 3600):
+                fails, checked = 0, time.time()
+                continue
+            # cloudflared can keep running while Cloudflare has dropped its address (after sleep
+            # or a long outage): check the link end to end and rebuild it if it's dead.
+            if _tunnel["url"] and (woke or now - checked >= HEALTH_EVERY):
+                checked = now
+                alive = _link_alive()
+                fails = 0 if alive in (True, None) else fails + 1
+                if fails >= HEALTH_FAILS or (woke and alive is False):
+                    print("online link stopped answering - rebuilding it", flush=True)
+                    with _tunnel_lock:
+                        _stop_tunnel()
+                        _start_tunnel()
+                    fails, checked = 0, time.time()
+                    continue
+            if _tunnel["url"] and RELAY_URL and (not _relay["ok"] or time.time() - _relay["at"] > 6 * 3600):
                 _relay_register(_tunnel["url"])  # retry a failed registration; keep it fresh
         except Exception as e:  # noqa: BLE001 - try again next round
             print("watchdog:", e, flush=True)
@@ -855,17 +1071,23 @@ def info():
                 telegram_dl.friendly(e), None)
             return jsonify(error=msg, action=action), 400
     spotify = None
+    url = resolve_link(url)
     try:
         spotify = spotify_track(url)
         if spotify:
             url = find_on_youtube(spotify)
-        with yt_dlp.YoutubeDL(base_opts()) as ydl:
+        with yt_dlp.YoutubeDL(link_opts(url, base_opts())) as ydl:
             data = ydl.extract_info(url, download=False)
     except SpotifyError as e:
         return jsonify(error=str(e)), 400
     except Exception as e:  # noqa: BLE001
         if trailer:
             return jsonify(error=DRM_MESSAGE), 400
+        if is_photo_post_error(e, url):
+            try:
+                return photo_info(url)
+            except Exception as e2:  # noqa: BLE001
+                e = e2
         msg, action = friendly_error(e, url)
         return jsonify(error=msg, action=action), 400
 
@@ -935,6 +1157,22 @@ def info():
         max_height=top or None,
         options=unique,
         default=default,
+    )
+
+
+def photo_info(url):
+    """/api/info's answer for an Instagram post made of photos (one or a carousel)."""
+    data, media = instagram_media(url)
+    if not media:
+        return jsonify(error="No photo or video was found in this post."), 400
+    channel = data.get("channel") or data.get("uploader") or ""
+    thumb = next((m["url"] for m in media if m["kind"] == "photo"), None) or data.get("thumbnail")
+    return jsonify(
+        download_url=url, note=None, save_name=None,
+        title=f"Post by {channel}" if channel else (data.get("title") or "Instagram post"),
+        thumbnail=thumb, duration=None, uploader=data.get("uploader") or channel, site="Instagram",
+        max_height=None, options=[{"key": "photo", "kind": "photo", "label": media_label(media), "hd": False, "size": None}],
+        default="photo",
     )
 
 
@@ -1097,7 +1335,8 @@ def run_download(job_id, url, quality, save_name=None, meta=None):
         if d["status"] == "started":
             job.update(status="processing", percent=100, speed="", eta="")
 
-    opts = base_opts()
+    url = resolve_link(url)
+    opts = link_opts(url, base_opts())
     opts.update(quality_opts(quality))
     # Resolution goes in the name (when known) so a 720p download never reuses a 1080p file.
     base = "%(title).150B [%(id)s]"
@@ -1109,7 +1348,11 @@ def run_download(job_id, url, quality, save_name=None, meta=None):
     opts["postprocessor_hooks"] = [post_hook]
 
     try:
-        if quality.startswith(("tg:", "tg-mp3:")):
+        paths = None
+        if quality == "photo":  # an Instagram post made of photos
+            paths = _download_media(job, url, save_name)
+            path = paths[0]
+        elif quality.startswith(("tg:", "tg-mp3:")):
             path = _telegram_download(job, url, quality)
         elif IS_IOS:
             path = _ios_download(job, url, opts)
@@ -1121,7 +1364,8 @@ def run_download(job_id, url, quality, save_name=None, meta=None):
                 if not data or not data.get("requested_downloads"):
                     raise RuntimeError("Nothing was downloaded from this link.")
                 path = data["requested_downloads"][0]["filepath"]
-        job.update(status="done", percent=100, filepath=path, filename=os.path.basename(path))
+        job.update(status="done", percent=100, filepath=path, filename=os.path.basename(path),
+                   filepaths=paths or [path], count=len(paths or [path]))
         try:
             history_add(meta, url, quality, path)
         except Exception as e:  # noqa: BLE001 - the download itself worked
@@ -1291,7 +1535,7 @@ def progress(job_id):
     job = jobs.get(job_id)
     if not job:
         return jsonify(error="Unknown job"), 404
-    hidden = {"expected_total", "cancel"} | (set() if IS_IOS else {"filepath"})  # the iOS host saves by path
+    hidden = {"expected_total", "cancel"} | (set() if IS_IOS else {"filepath", "filepaths"})  # the iOS host saves by path
     return jsonify({k: v for k, v in job.items() if k not in hidden})
 
 

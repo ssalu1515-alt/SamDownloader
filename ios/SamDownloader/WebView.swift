@@ -93,8 +93,13 @@ enum WebView {
         }
 
         private func addToPhotos(_ file: URL) {
+            let isImage = ["jpg", "jpeg", "png", "webp", "heic", "gif"].contains(file.pathExtension.lowercased())
             PHPhotoLibrary.shared().performChanges({
-                PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: file)
+                if isImage {  // photos of an Instagram photo post
+                    PHAssetCreationRequest.creationRequestForAssetFromImage(atFileURL: file)
+                } else {
+                    PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: file)
+                }
             }) { ok, error in
                 self.reply("samdlNotice", ok ? "Saved to Photos." : "Couldn't save to Photos: \(error?.localizedDescription ?? "unknown error")")
             }

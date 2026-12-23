@@ -442,7 +442,7 @@ private fun DownloadScreen(vm: MainViewModel) {
         Text(
             "Tip: in Instagram, TikTok, YouTube or Facebook tap Share → SamDownloader to download straight away.\n\n" +
                 "Private or login-only videos? Log in once in the Accounts tab.\n\n" +
-                "Videos are saved to Movies/SamDownloader, audio to Music/SamDownloader - they appear in your Gallery.",
+                "Videos are saved to Movies/SamDownloader, audio to Music/SamDownloader, photos to Pictures/SamDownloader - they appear in your Gallery.",
             color = Muted, fontSize = 13.sp,
         )
         Credit()
@@ -488,7 +488,10 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
             Modifier.clip(RoundedCornerShape(10.dp)).background(Bg).padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            listOf("mp4" to "MP4 Video", "mp3" to "MP3 Audio").forEach { (k, label) ->
+            // Photo posts (Instagram) only have the Photos choice; videos have MP4 and MP3.
+            val kinds = if (d.options.any { it.kind == "photo" }) listOf("photo" to "Photos")
+            else listOf("mp4" to "MP4 Video", "mp3" to "MP3 Audio")
+            kinds.forEach { (k, label) ->
                 val selected = kind == k
                 Box(
                     Modifier.clip(RoundedCornerShape(8.dp))
@@ -504,7 +507,7 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
                 ) { Text(label, color = if (selected) Color.White else Muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
             }
         }
-        Text(if (kind == "mp3") "Audio (320 kbps)" else "Quality", color = Muted, fontSize = 12.sp)
+        Text(if (kind == "mp3") "Audio (320 kbps)" else if (kind == "photo") "Original quality" else "Quality", color = Muted, fontSize = 12.sp)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             d.options.filter { it.kind == kind }.forEach { o ->
                 FilterChip(
@@ -543,7 +546,7 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
                 OutlinedButton(onClick = { Engine.cancel() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
             }
             Phase.DONE -> {
-                Text("Done! Saved to ${dl.saved?.location}", color = Ok)
+                Text(if (dl.count > 1) "Done! Saved ${dl.count} files to ${dl.saved?.location}" else "Done! Saved to ${dl.saved?.location}", color = Ok)
                 dl.saved?.let { saved ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         GradientButton("Open", Modifier.weight(1f)) { openFile(ctx, saved) }
@@ -556,7 +559,8 @@ private fun VideoCard(vm: MainViewModel, d: VideoDetails, dl: DownloadState) {
                 GradientButton("Download", Modifier.fillMaxWidth()) {
                     val label = d.options.firstOrNull { it.key == vm.quality }?.label ?: vm.quality
                     Engine.start(ctx, d.downloadUrl, d.title, vm.quality, d.saveName,
-                        History.Meta(link = vm.url, title = d.title, thumbnail = d.thumbnail, site = d.site, qualityLabel = label))
+                        History.Meta(link = vm.url, title = d.title, thumbnail = d.thumbnail, site = d.site, qualityLabel = label),
+                        media = d.media)
                 }
             }
         }

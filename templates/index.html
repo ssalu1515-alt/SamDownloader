@@ -167,6 +167,7 @@
         <p id="note" class="note" hidden></p>
         <div class="kinds">
           <button class="kind active" data-kind="mp4">MP4 Video</button>
+          <button class="kind" data-kind="photo" hidden>Photos</button>
           <button class="kind" data-kind="mp3">{{ "Audio" if ios else "MP3 Audio" }}</button>
         </div>
         <p class="label" id="qualityLabel">Quality</p>
@@ -590,7 +591,10 @@ async function fetchInfo() {
     lookedUp = { link: url, title: d.title, thumbnail: d.thumbnail || "", site: d.site || "" };
     options = d.options || [];
     quality = d.default || "best";
-    setKind(quality === "mp3" || !options.some(o => o.kind === "mp4") ? "mp3" : "mp4");
+    // Photo posts (Instagram) only have the Photos choice; videos have MP4 and audio.
+    document.querySelectorAll(".kind").forEach(b => { b.hidden = !options.some(o => o.kind === b.dataset.kind); });
+    const first = options.find(o => o.key === quality) || options[0] || {};
+    setKind(first.kind || "mp4");
     $("preview").hidden = false;
     setStatus("");
   } catch (e) { setStatus(e.message, "err", e.action); }
@@ -608,7 +612,7 @@ function setKind(kind) {
   document.querySelectorAll(".kind").forEach(b => b.classList.toggle("active", b.dataset.kind === kind));
   const list = options.filter(o => o.kind === kind);
   if (!list.some(o => o.key === quality)) quality = kind === "mp3" ? "mp3" : (list[0] || {}).key;
-  $("qualityLabel").textContent = kind === "mp3" ? (IOS ? "Audio (M4A)" : "Audio (320 kbps)") : "Quality";
+  $("qualityLabel").textContent = kind === "mp3" ? (IOS ? "Audio (M4A)" : "Audio (320 kbps)") : kind === "photo" ? "Original quality" : "Quality";
   $("qualities").innerHTML = "";
   for (const o of list) {
     const b = document.createElement("button");
@@ -642,14 +646,20 @@ async function poll(id) {
   $("bar").style.width = (j.percent || 0) + "%";
   if (j.status === "downloading") setStatus(`Downloading ${j.percent}%  ${j.speed ? "• " + j.speed : ""}  ${j.eta ? "• ETA " + j.eta : ""}`);
   else if (j.status === "processing") setStatus(quality === "mp3" && !IOS ? "Converting to MP3..." : "Finishing MP4 file...");
+  else if (j.status === "done" && j.count > 1 && !IOS && !PHONE) {
+    $("dlBtn").disabled = false; loadHistory();
+    setStatus(`Done! Saved ${j.count} files, starting with ${j.filename}`, "ok");
+    return;
+  }
   else if (j.status === "done") {
     $("dlBtn").disabled = false;
     loadHistory();
     if (IOS) {
       setStatus("Done! Saved in Files → SamDownloader.", "ok");
-      const isVideo = /\.(mp4|mov|m4v)$/i.test(j.filename);
+      const isVideo = /\.(mp4|mov|m4v|jpe?g|png|webp|heic)$/i.test(j.filename);  // goes into Photos
       $("fixBtn").textContent = isVideo ? "Save to Photos" : "Share";
-      $("fixBtn").onclick = () => native({ action: isVideo ? "save" : "share", path: j.filepath });
+      $("fixBtn").onclick = () => isVideo ? (j.filepaths || [j.filepath]).forEach(path => native({ action: "save", path }))
+                                         : native({ action: "share", path: j.filepath });
       $("fixBtn").hidden = false;
       $("shareBtn").onclick = () => native({ action: "share", path: j.filepath });
       $("shareBtn").hidden = !isVideo;

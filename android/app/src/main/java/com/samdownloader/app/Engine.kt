@@ -36,6 +36,8 @@ data class VideoDetails(
     val note: String? = null,
     /** File name to use instead of the site's title (e.g. "Alpha - Official Trailer"). */
     val saveName: String? = null,
+    /** An Instagram photo post: its photos (and videos), downloaded as they are ("photo" choice). */
+    val media: List<Instagram.Media> = emptyList(),
 )
 
 /** A message meant for the user as-is (no friendlyError rewriting); action is e.g. "login:telegram". */
@@ -50,6 +52,8 @@ data class DownloadState(
     val etaSeconds: Long = 0,
     val saved: MediaSaver.Saved? = null,
     val error: String? = null,
+    /** How many files were saved (an Instagram post can hold several photos). */
+    val count: Int = 1,
 ) {
     val running get() = phase == Phase.DOWNLOADING || phase == Phase.PROCESSING
 }
@@ -87,6 +91,7 @@ object Engine {
     private fun baseRequest(url: String, cookies: File?) = YoutubeDLRequest(url).apply {
         addOption("--no-playlist")
         cookies?.let { addOption("--cookies", it.absolutePath) }
+        Instagram.storyShortcode(url)?.let { addOption("--match-filter", "id=$it") } // one story of a highlight
     }
 
     /**
@@ -173,6 +178,7 @@ object Engine {
         ready.first { it }
         if (Telegram.isLink(url)) return telegramDetails(ctx, url, cookies)
         return withContext(Dispatchers.IO) {
+            val url = Instagram.resolve(url) // Instagram's share links -> the post / story
             val spotify = Spotify.track(url)
             val netflix = if (trailer) {
                 runCatching { Netflix.trailer(url) }.getOrNull() ?: throw UserFacingException(DRM_MESSAGE)
@@ -181,7 +187,9 @@ object Engine {
             val v = try {
                 YoutubeDL.getInstance().getInfo(baseRequest(target, cookies))
             } catch (e: Exception) {
-                if (trailer) throw UserFacingException(DRM_MESSAGE) else throw e
+                if (trailer) throw UserFacingException(DRM_MESSAGE)
+                if (Instagram.isPhotoPostError(e, target)) return@withContext photoDetails(target, cookies)
+                throw e
             }
             val (rawOptions, top) = buildOptions(v.formats.orEmpty(), v.duration)
             val options = if (trailer) rawOptions.map { if (it.label == "Best") it.copy(label = "Trailer") else it } else rawOptions
@@ -208,6 +216,18 @@ object Engine {
                 } else null,
             )
         }
+    }
+
+    /** An Instagram post made of photos (one, or a carousel): the "photo" choice saves them all. */
+    private fun photoDetails(url: String, cookies: File?): VideoDetails {
+        val post = Instagram.post(url, cookies)
+        if (post.media.isEmpty()) throw UserFacingException("No photo or video was found in this post.")
+        return VideoDetails(
+            title = post.title, thumbnail = post.media.firstOrNull { it.isPhoto }?.url, duration = 0,
+            uploader = post.uploader, site = "Instagram", maxResolution = 0,
+            options = listOf(QualityOption("photo", "photo", Instagram.label(post.media), false, 0)),
+            defaultKey = "photo", downloadUrl = url, saveName = "${post.title} [${post.id}]", media = post.media,
+        )
     }
 
     /**
@@ -276,7 +296,10 @@ object Engine {
     }
 
     /** Must be called on the main thread. */
-    fun start(ctx: Context, url: String, title: String, quality: String, saveName: String? = null, history: History.Meta? = null) {
+    fun start(
+        ctx: Context, url: String, title: String, quality: String, saveName: String? = null, history: History.Meta? = null,
+        media: List<Instagram.Media> = emptyList(),
+    ) {
         if (download.value.running) return
         val app = ctx.applicationContext
         val cookies = Cookies.export(app)
@@ -297,6 +320,26 @@ object Engine {
                     val saved = MediaSaver.save(app, file.name) { file.inputStream() }
                     runCatching { History.add(app, history, title, saved, file.length()) }
                     download.value = DownloadState(Phase.DONE, title, 100f, saved = saved)
+                    return@launch
+                }
+                if (quality == "photo") { // an Instagram photo post
+                    val items = media.ifEmpty { Instagram.post(url, cookies).media }
+                    if (items.isEmpty()) throw UserFacingException("No photo or video was found in this post.")
+                    val base = (saveName ?: title).replace(Regex("""[\\/:*?"<>|]+"""), " ").trim().take(100)
+                    var first: MediaSaver.Saved? = null
+                    var bytes = 0L
+                    items.forEachIndexed { i, m ->
+                        if (download.value.phase == Phase.IDLE) throw YoutubeDL.CanceledException()
+                        val file = File(dir, base + (if (items.size > 1) " ${i + 1}" else "") + ".${m.ext}")
+                        Instagram.download(m, file)
+                        val saved = MediaSaver.save(app, file.name) { file.inputStream() }
+                        if (first == null) first = saved
+                        bytes += file.length()
+                        file.delete()
+                        download.update { it.copy(percent = (i + 1) * 100f / items.size) }
+                    }
+                    runCatching { History.add(app, history, title, first!!, bytes) }
+                    download.value = DownloadState(Phase.DONE, title, 100f, saved = first, count = items.size)
                     return@launch
                 }
                 val req = baseRequest(url, cookies).apply {
@@ -342,6 +385,9 @@ object Engine {
                 download.value = DownloadState(Phase.DONE, title, 100f, saved = saved)
             } catch (e: YoutubeDL.CanceledException) {
                 download.value = DownloadState()
+            } catch (e: UserFacingException) {
+                download.value = if (download.value.phase == Phase.IDLE) DownloadState()
+                else DownloadState(Phase.ERROR, title, error = e.message)
             } catch (e: Telegram.Error) {
                 download.value = if (e.cancelled || download.value.phase == Phase.IDLE) DownloadState()
                 else DownloadState(Phase.ERROR, title, error = e.message)
@@ -404,11 +450,21 @@ object Engine {
         val msg = (e.message ?: e.toString()).lines()
             .lastOrNull { it.contains("ERROR") } ?: e.message ?: "Unknown error"
         val low = msg.lowercase()
+        val botCheck = "not a bot" in low || "confirm you" in low || "confirm that you" in low
+        val site = Regex("""\[([a-z]+)""", RegexOption.IGNORE_CASE).find(msg)?.groupValues?.get(1)?.lowercase()
         return when {
-            // YouTube's anti-bot check, shown to connections that download a lot.
-            "not a bot" in low || "confirm you" in low ->
+            // YouTube's anti-bot check, shown to connections that download a lot. yt-dlp starts its
+            // errors with the site, e.g. "ERROR: [youtube] abc: Sign in to confirm you're not a bot".
+            botCheck && site == "youtube" ->
                 "YouTube is asking to confirm you're not a bot (this happens on connections that download a lot). " +
-                    "Switch between Wi-Fi and mobile data and try again, or wait a few hours."
+                    "Log in to YouTube in the Accounts tab, or switch between Wi-Fi and mobile data and try again."
+            botCheck ->
+                "${siteName(site)} wants to check that you're not a robot. Log in to it in the Accounts tab and try again, " +
+                    "or wait a while."
+            "there is no video in this post" in low || "no video formats found" in low ->
+                "This post has no video. Tap Get Video again to download its photos."
+            "empty media response" in low ->
+                "Instagram didn't show this post. If it's private, log in to Instagram in the Accounts tab and try again."
             "unsupported url" in low -> "This link isn't supported. Copy the full post/video link and try again."
             "login" in low || "cookies" in low || "private" in low || "rate-limit" in low ->
                 "This video needs you to be logged in. Open the Accounts tab, log in to the site, then try again."
@@ -417,5 +473,14 @@ object Engine {
                 "Network error - check your internet connection."
             else -> msg.replace("ERROR: ", "").take(300)
         }
+    }
+
+    private fun siteName(extractor: String?) = when (extractor) {
+        null, "generic" -> "This site"
+        "instagram" -> "Instagram"
+        "facebook" -> "Facebook"
+        "tiktok" -> "TikTok"
+        "twitter" -> "X"
+        else -> extractor.replaceFirstChar { it.uppercase() }
     }
 }

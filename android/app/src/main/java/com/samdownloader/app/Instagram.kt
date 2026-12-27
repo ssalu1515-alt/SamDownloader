@@ -30,8 +30,12 @@ object Instagram {
         return host == "instagram.com" || host.endsWith(".instagram.com")
     }
 
-    /** The link yt-dlp understands for an Instagram share link; other links unchanged. Blocking. */
-    fun resolve(url: String): String {
+    /** An address pasted without https:// (www.instagram.com/p/...). */
+    private val noSchemeRe = Regex("""(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?/.*""", RegexOption.IGNORE_CASE)
+
+    /** The link yt-dlp understands for an Instagram share link; other links only get a missing https://. Blocking. */
+    fun resolve(link: String): String {
+        val url = if (noSchemeRe.matches(link)) "https://$link" else link
         if (!isLink(url)) return url
         val uri = Uri.parse(url)
         val parts = uri.pathSegments

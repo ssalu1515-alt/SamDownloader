@@ -639,6 +639,20 @@ $("dlBtn").onclick = async () => {
   } catch (e) { setStatus(e.message, "err"); $("dlBtn").disabled = false; }
 };
 
+// iPhone link: Safari saves one file per tap, so a post with several photos counts through them.
+function saveToIphone(button, base, count) {
+  let n = 0;
+  const label = () => {
+    button.textContent = count > 1 ? (n < count ? `Save ${n + 1} of ${count} to iPhone` : "All saved - start again") : "Save to iPhone";
+  };
+  button.onclick = () => {
+    if (n >= count) { n = 0; return label(); }
+    location.href = base + "?n=" + n;
+    if (count > 1) { n++; label(); }
+  };
+  label();
+}
+
 async function poll(id) {
   let j;
   try { j = await (await fetch("/api/progress/" + id)).json(); }
@@ -664,9 +678,8 @@ async function poll(id) {
       $("shareBtn").onclick = () => native({ action: "share", path: j.filepath });
       $("shareBtn").hidden = !isVideo;
     } else if (PHONE) {
-      setStatus("Ready! Tap Save to iPhone.", "ok");
-      $("fixBtn").textContent = "Save to iPhone";
-      $("fixBtn").onclick = () => { location.href = "/api/file/" + id; };
+      setStatus(j.count > 1 ? `Ready! ${j.count} files: tap the button once for each.` : "Ready! Tap Save to iPhone.", "ok");
+      saveToIphone($("fixBtn"), "/api/file/" + id, j.count || 1);
       $("fixBtn").hidden = false;
     } else {
       setStatus("Done! Saved as " + j.filename, "ok");
@@ -728,7 +741,11 @@ function renderHistory() {
     if (e.exists && !PHONE && !IOS) a.appendChild(historyButton("Open", async () => {
       const d = await api("/api/history/open", { id: e.id }); if (!d._ok) setStatus(d.error, "err");
     }));
-    if (e.exists && PHONE) a.appendChild(historyButton("Save to iPhone", () => { location.href = "/api/history/file/" + e.id; }));
+    if (e.exists && PHONE) {
+      const save = historyButton("Save to iPhone", null);
+      saveToIphone(save, "/api/history/file/" + e.id, e.count || 1);
+      a.appendChild(save);
+    }
     a.appendChild(historyButton("Copy link", () => navigator.clipboard && navigator.clipboard.writeText(e.link).then(() => setStatus("Link copied.", "ok"))));
     a.appendChild(historyButton("Remove", async () => {
       await api("/api/history/remove", { id: e.id }); historyItems = historyItems.filter(x => x.id !== e.id); renderHistory();

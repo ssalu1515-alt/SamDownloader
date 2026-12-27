@@ -33,10 +33,15 @@ if ! "$GH" release view "$TAG" -R "$PUBLIC" >/dev/null 2>&1; then
   "$GH" release create "$TAG" -R "$PUBLIC" --draft --title "SamDownloader $VERSION" --notes "$NOTES"
 fi
 for f in "${FILES[@]}" version.json; do
+  uploaded=
   for try in 1 2 3; do
-    "$GH" release upload "$TAG" -R "$PUBLIC" --clobber "$WORK/$f" && break
-    echo "Upload of $f failed, retrying..."; sleep 5
+    if "$GH" release upload "$TAG" -R "$PUBLIC" --clobber "$WORK/$f"; then uploaded=1; break; fi
+    echo "Upload of $f failed (try $try of 3)"; sleep 5
   done
+  if [ -z "$uploaded" ]; then  # never go live with a file missing; running this again carries on
+    echo "Not published: $f couldn't be uploaded. Run this again when the connection is better." >&2
+    exit 1
+  fi
 done
 "$GH" release edit "$TAG" -R "$PUBLIC" --draft=false --latest
 echo "Published: https://github.com/$PUBLIC/releases/tag/$TAG"

@@ -20,7 +20,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlparse
 
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.2.8"
 
 try:  # Windows/Mac/iPhone apps; Android's bundled helper has no secure_store (its storage is private)
     import secure_store as _secure
@@ -60,9 +60,11 @@ def parse_link(url):
     u = urlparse(url if "://" in url else "https://" + url)
     q = parse_qs(u.query)
     if u.scheme == "tg":
-        if u.netloc == "resolve" and q.get("domain") and q.get("post"):
+        if not q.get("post", [""])[0].isdecimal():
+            return None
+        if u.netloc == "resolve" and q.get("domain"):
             chat = q["domain"][0]
-        elif u.netloc == "privatepost" and q.get("channel") and q.get("post"):
+        elif u.netloc == "privatepost" and q.get("channel", [""])[0].isdecimal():
             chat = int(q["channel"][0])
         else:
             return None

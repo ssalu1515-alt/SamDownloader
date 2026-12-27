@@ -164,6 +164,7 @@ def site_for_url(url):
 # "There is no video in this post": the photos are downloaded straight from Instagram instead.
 
 _IG_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+_NO_SCHEME_RE = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?/", re.I)  # www.instagram.com/p/...
 _IG_ITEM_RE = re.compile(r"instagram\.com/(?:[^/?#]+/)?(?:p|reels?|tv|stories)/", re.I)
 _BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -180,7 +181,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def resolve_link(url):
-    """The link yt-dlp understands for an Instagram share link; other links unchanged."""
+    """The link yt-dlp understands for an Instagram share link; other links unchanged, except that
+    an address pasted without https:// gets it (the site couldn't be recognised otherwise)."""
+    if _NO_SCHEME_RE.match(url):
+        url = "https://" + url
     if not _is_instagram(url):
         return url
     parts = [p for p in urlparse(url).path.split("/") if p]
@@ -1232,7 +1236,7 @@ def _history_write(items):
     secure_store.write_text(HISTORY_FILE, json.dumps(items[:HISTORY_MAX]))
 
 
-def history_add(meta, url, quality, path):
+def history_add(meta, url, quality, path, paths=None):
     meta = meta or {}
     thumb = str(meta.get("thumbnail") or "")
     entry = {
@@ -1247,6 +1251,8 @@ def history_add(meta, url, quality, path):
         "filename": os.path.basename(path),
         "path": path,
     }
+    if len(paths or []) > 1:  # a post with several photos
+        entry["paths"] = paths
     try:
         entry["size"] = os.path.getsize(path)
     except OSError:
@@ -1255,13 +1261,28 @@ def history_add(meta, url, quality, path):
         _history_write([entry] + _history_items())
 
 
+def _history_paths(e):
+    """The entry's files that still exist (several for a post with several photos)."""
+    return [p for p in e.get("paths") or [e.get("path")] if p and os.path.isfile(p)]
+
+
+def _send_nth(paths):
+    """Sends the file ?n=0,1,2... asks for (phones save a post's photos one by one)."""
+    n = request.args.get("n", 0, type=int)
+    if not 0 <= n < len(paths):
+        return "File not found", 404
+    return send_file(paths[n], as_attachment=True, download_name=os.path.basename(paths[n]))
+
+
 @app.get("/api/history")
 def history_list():
     out = []
     for e in _history_items():
         item = dict(e, exists=bool(e.get("path")) and os.path.isfile(e["path"]))
+        item["count"] = len(_history_paths(e))
         if not IS_IOS:
             item.pop("path", None)  # the iOS host saves/shares by path; nobody else needs it
+            item.pop("paths", None)
         out.append(item)
     return jsonify(items=out)
 
@@ -1300,7 +1321,7 @@ def history_file(entry_id):
     e = _history_entry(entry_id)
     if not e:
         return "This file isn't on the computer any more - use Download again.", 404
-    return send_file(e["path"], as_attachment=True, download_name=e["filename"])
+    return _send_nth(_history_paths(e))
 
 
 def run_download(job_id, url, quality, save_name=None, meta=None):
@@ -1367,7 +1388,7 @@ def run_download(job_id, url, quality, save_name=None, meta=None):
         job.update(status="done", percent=100, filepath=path, filename=os.path.basename(path),
                    filepaths=paths or [path], count=len(paths or [path]))
         try:
-            history_add(meta, url, quality, path)
+            history_add(meta, url, quality, path, paths)
         except Exception as e:  # noqa: BLE001 - the download itself worked
             print("couldn't add to history:", e, flush=True)
     except Exception as e:  # noqa: BLE001
@@ -1544,7 +1565,7 @@ def get_file(job_id):
     job = jobs.get(job_id)
     if not job or job.get("status") != "done":
         return "Not ready", 404
-    return send_file(job["filepath"], as_attachment=True, download_name=job["filename"])
+    return _send_nth(job.get("filepaths") or [job["filepath"]])
 
 
 @app.get("/api/accounts")

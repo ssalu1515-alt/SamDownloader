@@ -1,0 +1,7 @@
+{
+  "name": "samdownloader-site",
+  "private": true,
+  "description": "samz.sabrothers.dev: SamDownloader download page (Cloudflare Worker + Supabase)",
+  "scripts": { "dev": "wrangler dev --local", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "4.151.2" }
+}

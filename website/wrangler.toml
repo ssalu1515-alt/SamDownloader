@@ -1,0 +1,20 @@
+# samz.sabrothers.dev: SamDownloader's download page.
+# Lives in the Cloudflare account that holds sabrothers.dev (not the relay's account).
+name = "samdownloader-site"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+account_id = "cf7b67f071a9205711c6e942ed9b6310"
+workers_dev = false
+routes = [{ pattern = "samz.sabrothers.dev", custom_domain = true }]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "404-page"
+run_worker_first = ["/dl/*", "/api/*"]
+
+# Both are public values (the publishable key only allows what the database rules allow).
+# While they are empty the site hides the forms and accounts.
+[vars]
+SUPABASE_URL = ""
+SUPABASE_KEY = ""

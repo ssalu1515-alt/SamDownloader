@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Your account - SamDownloader</title>
+<meta name="theme-color" content="#17112b">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+<script src="/supabase.js" defer></script><script src="/account.js" defer></script>
+</head>
+<body>
+<header class="wrap nav"><a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">SamDownloader</a><a href="/#downloads">Downloads</a></header>
+<main class="wrap page">
+<h1 id="title">Your account</h1>
+<p class="soft" id="intro">You don't need an account to use SamDownloader.</p>
+<p class="say" id="say" role="status"></p>
+
+<div id="signedOut" hidden>
+  <form id="enter">
+    <label id="nameRow" hidden>Name<input name="name" autocomplete="name" maxlength="60"></label>
+    <label>Email<input type="email" name="email" autocomplete="email" required></label>
+    <label id="passRow">Password<input type="password" name="password" autocomplete="current-password" minlength="8" required></label>
+    <button class="btn" id="enterBtn">Sign in</button>
+  </form>
+  <p><button class="link" data-mode="up">Create an account</button></p>
+  <p><button class="link" data-mode="in" hidden>I already have an account</button></p>
+  <p><button class="link" data-mode="reset">Forgot your password?</button></p>
+</div>
+
+<div id="signedIn" hidden>
+  <p class="soft">Signed in as <span id="email"></span></p>
+  <form id="profile" style="margin-top:24px">
+    <label>Name<input name="display_name" autocomplete="name" maxlength="60"></label>
+    <label class="check"><input type="checkbox" name="wants_updates"><span>Email me when a new version is out</span></label>
+    <button class="btn">Save</button>
+  </form>
+  <h2>Password</h2>
+  <form id="password">
+    <label>New password<input type="password" name="password" autocomplete="new-password" minlength="8" required></label>
+    <button class="btn quiet">Change password</button>
+  </form>
+  <h2>Leave</h2>
+  <p><button class="link" id="signOut">Sign out</button></p>
+  <form id="remove" style="margin-top:16px">
+    <label class="check"><input type="checkbox" required><span>Delete my account and its saved details for good</span></label>
+    <button class="btn quiet">Delete account</button>
+  </form>
+</div>
+</main>
+<footer><div class="wrap"><p>Developed by SA Brothers</p><nav><a href="/privacy">Privacy</a></nav></div></footer>
+</body>
+</html>

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SamDownloader: save videos in HD on Windows, Mac, Android and iPhone</title>
+<meta name="description" content="Paste a link from YouTube, Instagram, TikTok, Facebook and 1800+ more sites and save the video in HD. Free for Windows, Mac, Android and iPhone.">
+<link rel="canonical" href="https://samz.sabrothers.dev/">
+<meta property="og:title" content="SamDownloader">
+<meta property="og:description" content="Paste a link, keep the video. Free for Windows, Mac, Android and iPhone.">
+<meta property="og:image" content="https://samz.sabrothers.dev/intro-poster.jpg">
+<meta property="og:url" content="https://samz.sabrothers.dev/">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#2b1c55">
+<link rel="icon" href="/icon.png">
+<link rel="preload" href="/fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script src="/site.js" defer></script>
+</head>
+<body>
+<div class="hero">
+  <svg class="scene" viewBox="0 0 1440 820" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#2b1c55"/><stop offset=".42" stop-color="#573072"/><stop offset=".72" stop-color="#b0567f"/><stop offset="1" stop-color="#ff9d7a"/></linearGradient></defs>
+    <path fill="url(#sky)" d="M0 0h1440v820H0z"/>
+    <circle cx="1290" cy="470" r="96" fill="#ffd694"/>
+    <path fill="#7b4287" d="m0 610 170-84 150 74 210-132 190 128 170-82 210 116 170-92 170 70v212H0z"/>
+    <path fill="#4b2a6b" d="m0 700 230-92 190 84 220-104 240 118 210-86 180 76 170-52v176H0z"/>
+    <path fill="#17112b" d="m0 772 260-54 230 48 250-66 260 62 220-44 220 46v56H0z"/>
+  </svg>
+  <header class="wrap nav">
+    <a class="brand" href="/"><img src="/icon.png" alt="" width="32" height="32">SamDownloader</a>
+    <a href="#downloads">Downloads</a>
+    <a class="extra" href="#how">How it works</a>
+    <a class="extra" href="#help">Help</a>
+    <a href="/account" data-connected hidden>Account</a>
+  </header>
+  <main class="wrap hero-in">
+    <div>
+      <h1>Paste a link, keep the video</h1>
+      <p class="lead">SamDownloader saves videos from YouTube, Instagram, TikTok, Facebook and 1800+ more sites to your own device, in HD or as MP3.</p>
+      <div class="actions">
+        <a class="btn" id="mainGet" href="#downloads">Choose your download</a>
+        <a href="#how">Watch how it works</a>
+      </div>
+      <p class="under small">Free<span id="version"></span></p>
+    </div>
+    <div class="app" role="img" aria-label="The SamDownloader window with a finished 1080p download">
+      <div class="bar"><span class="url">https://youtube.com/watch?v=sam-video</span><span class="go">Get Video</span></div>
+      <div class="found">
+        <img class="thumb" src="/thumb.svg" alt="" width="320" height="180">
+        <div>
+          <h3>My favorite video</h3>
+          <p class="meta">YouTube, 3:45, up to 1080p</p>
+          <div class="qs"><span class="q on">1080p HD</span><span class="q">720p HD</span><span class="q">480p</span><span class="q">MP3</span></div>
+        </div>
+      </div>
+      <div class="track"><i></i></div>
+      <p class="done"><svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>Saved as My favorite video.mp4</p>
+    </div>
+  </main>
+</div>
+
+<section class="wrap" id="downloads">
+  <div class="head">
+    <h2>Pick your device</h2>
+    <p class="soft" id="notes">After the first install, the app tells you when a new version is ready.</p>
+  </div>
+  <ul class="files">
+    <li data-os="windows"><h3>Windows</h3><p class="soft">Windows 10 or 11, about 100 MB</p>
+      <div class="get"><a class="btn quiet compact" href="/dl/windows">Download installer</a></div></li>
+    <li data-os="mac"><h3>Mac</h3><p class="soft">Apple Silicon is for M1 and newer. Not sure? Apple menu, then About This Mac.</p>
+      <div class="get"><a class="btn quiet compact" href="/dl/mac-apple">Apple Silicon</a><a class="btn quiet compact" href="/dl/mac-intel">Intel</a></div></li>
+    <li data-os="android"><h3>Android</h3><p class="soft">Most phones since 2017, about 65 MB. Also saves WhatsApp statuses. If it won't install, try <a href="/dl/android-older">older phones</a> or <a href="/dl/android-universal">universal</a>.</p>
+      <div class="get"><a class="btn quiet compact" href="/dl/android">Download APK</a></div></li>
+    <li data-os="iphone"><h3>iPhone</h3><p class="soft">Easiest with nothing to install: use the iPhone link from the Windows or Mac app. <a href="#iphone">See how</a>. The .ipa file needs AltStore or Sideloadly.</p>
+      <div class="get"><a class="btn quiet compact" href="/dl/ios">Download .ipa</a></div></li>
+  </ul>
+</section>
+
+<section class="wrap" id="how">
+  <div class="head"><h2>See a download from start to finish</h2><p class="soft">The video is 47 seconds long and has sound.</p></div>
+  <video controls preload="none" poster="/intro-poster.jpg" playsinline><source src="/intro.mp4" type="video/mp4"></video>
+  <ol class="steps">
+    <li><h3>Copy the link</h3><p>In YouTube, Instagram, TikTok and the rest, tap Share, then Copy link.</p></li>
+    <li><h3>Paste it and pick a quality</h3><p>MP4 keeps the picture, MP3 keeps only the sound.</p></li>
+    <li><h3>Download</h3><p>The file is saved on your device and listed in your History.</p></li>
+  </ol>
+</section>
+
+<section class="wrap split">
+  <h2>Your downloads and logins stay on your device</h2>
+  <div class="facts">
+    <div><h3>History you can search</h3><p>Open or share old downloads, or fetch again anything you deleted.</p></div>
+    <div><h3>Encrypted logins</h3><p>On Windows and Mac, site logins are stored encrypted on your computer. Public videos need no login.</p></div>
+    <div><h3>Update notices</h3><p>Windows and Mac install new versions and reopen. Android downloads them and asks first.</p></div>
+    <div><h3>Telegram too</h3><p>Sign in with your own Telegram account to save posts you can already open there.</p></div>
+  </div>
+</section>
+
+<section class="wrap split" id="iphone">
+  <h2>On iPhone, scan one code</h2>
+  <div>
+    <ol class="soft">
+      <li>Open SamDownloader on a Windows PC or Mac.</li>
+      <li>Click iPhone link (anywhere) and scan the code with the iPhone camera.</li>
+      <li>In Safari, tap Share, then Add to Home Screen.</li>
+    </ol>
+    <p class="soft">It works on Wi-Fi or mobile data while the app is running on that computer.</p>
+  </div>
+</section>
+
+<section class="wrap split" id="help">
+  <h2>If your device stops the install</h2>
+  <div>
+    <details><summary>Windows shows a warning</summary><p>If you see "Windows protected your PC", click More info, then Run anyway. Only do this for a file you downloaded from this page.</p></details>
+    <details><summary>Mac says it can't be opened</summary><p>The app isn't notarized by Apple. Right-click it and choose Open, or go to System Settings, Privacy &amp; Security and click Open Anyway.</p></details>
+    <details><summary>Android blocks the APK</summary><p>Open the file, then allow "Install unknown apps" for your browser when Android asks.</p></details>
+    <details><summary>A video asks me to sign in</summary><p>Private videos, and sometimes YouTube's "not a bot" check, need a login. Open Accounts in the app and sign in to that site.</p></details>
+  </div>
+</section>
+
+<section class="wrap split" id="contact" data-connected hidden>
+  <div>
+    <h2>Tell us what broke or what's missing</h2>
+    <form id="subscribe" style="margin-top:40px">
+      <div class="inline">
+        <label>Get an email about new versions<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+        <button class="btn quiet">Sign up</button>
+      </div>
+      <label class="trap" aria-hidden="true">Leave empty<input name="website" tabindex="-1" autocomplete="off"></label>
+      <p class="say" role="status"></p>
+    </form>
+  </div>
+  <form id="feedback">
+    <label>What is it about?<select name="kind"><option value="bug">Something doesn't work</option><option value="idea">An idea</option><option value="other">Something else</option></select></label>
+    <label>Message<textarea name="message" minlength="5" maxlength="4000" required></textarea></label>
+    <label>Your email, if you want a reply<input type="email" name="email" autocomplete="email" maxlength="254"></label>
+    <label class="trap" aria-hidden="true">Leave empty<input name="website" tabindex="-1" autocomplete="off"></label>
+    <button class="btn">Send message</button>
+    <p class="say" role="status"></p>
+  </form>
+</section>
+
+<footer><div class="wrap">
+  <p>Developed by SA Brothers. Only download videos you own or have permission to save.</p>
+  <nav><a href="/privacy">Privacy</a><a href="https://sabrothers.dev">SA Brothers</a></nav>
+</div></footer>
+</body>
+</html>
